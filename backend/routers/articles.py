@@ -1,3 +1,4 @@
+import logging
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from database import get_db
@@ -6,7 +7,9 @@ from services.llm import generate_article, translate_article, process_tts_text
 from services.tts import generate_tts_audio
 import json
 import io
+import traceback
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/articles", tags=["articles"])
 
 
@@ -29,6 +32,8 @@ async def generate_article_endpoint(config: ArticleConfig):
             words, config.word_count, config.genre, config.theme, config.word_level
         )
     except Exception as e:
+        logger.error(f"文章生成失败: {e}")
+        logger.error(traceback.format_exc())
         raise HTTPException(status_code=500, detail=f"文章生成失败: {str(e)}")
 
     lines = article_text.strip().split("\n")
@@ -42,16 +47,22 @@ async def generate_article_endpoint(config: ArticleConfig):
     try:
         translation = await translate_article(content, words)
     except Exception as e:
+        logger.error(f"翻译失败: {e}")
+        logger.error(traceback.format_exc())
         raise HTTPException(status_code=500, detail=f"翻译失败: {str(e)}")
 
     try:
         tts_prompt = await process_tts_text(content)
     except Exception as e:
+        logger.error(f"TTS加工失败: {e}")
+        logger.error(traceback.format_exc())
         raise HTTPException(status_code=500, detail=f"TTS加工失败: {str(e)}")
 
     try:
         audio_data = await generate_tts_audio(tts_prompt)
     except Exception as e:
+        logger.error(f"TTS音频生成失败: {e}")
+        logger.error(traceback.format_exc())
         raise HTTPException(status_code=500, detail=f"TTS音频生成失败: {str(e)}")
 
     async with get_db() as db:
@@ -106,6 +117,7 @@ async def get_article(article_id: int):
                 raise HTTPException(status_code=404, detail="文章不存在")
 
             article = dict(row)
+            article.pop("audio_data", None)
             article["word_ids"] = json.loads(article["word_ids"])
 
             word_id_list = article["word_ids"]
@@ -133,8 +145,12 @@ async def get_audio(article_id: int):
             if not row or not row["audio_data"]:
                 raise HTTPException(status_code=404, detail="音频不存在")
 
+            audio_bytes = row["audio_data"]
             return StreamingResponse(
-                io.BytesIO(row["audio_data"]),
+                io.BytesIO(audio_bytes),
                 media_type="audio/wav",
-                headers={"Content-Disposition": f"inline; filename=article_{article_id}.wav"},
+                headers={
+                    "Content-Disposition": f"inline; filename=article_{article_id}.wav",
+                    "Content-Length": str(len(audio_bytes)),
+                },
             )

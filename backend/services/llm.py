@@ -1,6 +1,9 @@
 import json
+import logging
 import httpx
 from database import get_db
+
+logger = logging.getLogger(__name__)
 
 
 async def get_llm_config():
@@ -14,7 +17,7 @@ async def get_llm_config():
 async def chat_completion(system_prompt: str, user_prompt: str, temperature: float = 0.7) -> str:
     config = await get_llm_config()
     api_key = config.get("llm_api_key", "")
-    base_url = config.get("llm_base_url", "")
+    base_url = config.get("llm_base_url", "").rstrip("/")
     model = config.get("llm_model", "")
 
     if not api_key or not base_url or not model:
@@ -31,31 +34,95 @@ async def chat_completion(system_prompt: str, user_prompt: str, temperature: flo
             {"role": "user", "content": user_prompt},
         ],
         "temperature": temperature,
-        "stream": False,
     }
+
+    logger.debug(f"LLM request payload: {json.dumps(payload, ensure_ascii=False)}")
 
     async with httpx.AsyncClient(timeout=120.0) as client:
         response = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
-        response.raise_for_status()
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            logger.error(f"LLM API error: status={exc.response.status_code}, body={exc.response.text}")
+            raise RuntimeError(f"LLM API错误 ({exc.response.status_code}): {exc.response.text}") from exc
         data = response.json()
         return data["choices"][0]["message"]["content"]
 
 
-async def generate_article(words: list, word_count: int, genre: str, theme: str, level: str) -> str:
-    system = "You are a skilled English writer. Write engaging, natural articles that incorporate given vocabulary words seamlessly."
-    word_list = ", ".join(words)
-    prompt = f"""请用以下单词写一篇英文文章：
-单词: {word_list}
-要求:
-- 字数约{word_count}词
-- 题材: {genre}
-- 主题: {theme}
-- 单词水平: {level}，文章难度应与该水平匹配
-- 确保每个单词都自然融入文章语境中
-- 文章要有标题，标题单独一行，以"标题："开头
+LEVEL_CONSTRAINTS = {
+    "小学": (
+        "只允许使用小学英语考纲词汇（约800词）。"
+        "严禁使用初中、高中或更高级别的词汇。"
+        "句子必须简短，语法只能使用一般现在时、一般过去时和一般将来时。"
+    ),
+    "初中": (
+        "只允许使用小学+初中英语考纲词汇（约2500词）。"
+        "严禁使用高中、大学四级或更高级别的词汇。"
+        "避免使用复杂从句和高级语法结构。"
+    ),
+    "高中": (
+        "只允许使用小学+初中+高中英语考纲词汇（约3500词）。"
+        "严禁使用大学四级、六级或更高级别的词汇。"
+    ),
+    "四级": (
+        "只允许使用高中+大学英语四级考纲词汇（约4500词）。"
+        "严禁使用六级、考研或更高级别的词汇。"
+    ),
+    "六级": (
+        "只允许使用四级+大学英语六级考纲词汇（约5500词）。"
+        "严禁使用考研、专四或更高级别的词汇。"
+    ),
+    "考研": (
+        "只允许使用四六级+考研英语核心词汇范围。"
+        "严禁使用专八、雅思、托福级别的超纲学术词汇。"
+    ),
+    "专四": (
+        "只允许使用英语专业四级考纲词汇范围。"
+        "严禁使用专八级别的超纲词汇。"
+    ),
+    "专八": (
+        "只允许使用英语专业八级考纲词汇范围。"
+    ),
+    "雅思": (
+        "只允许使用雅思核心词汇范围（IELTS band 5.5-7.5常用词）。"
+        "避免使用过于生僻的学术词汇。"
+    ),
+    "托福": (
+        "只允许使用托福核心词汇范围（TOEFL 80-110分常用词）。"
+        "可以使用大学级别词汇，但避免过于冷僻的学术术语。"
+    ),
+}
 
-请直接输出文章内容，不要额外解释。"""
-    return await chat_completion(system, prompt, temperature=0.8)
+
+async def generate_article(words: list, word_count: int, genre: str, theme: str, level: str) -> str:
+    constraint = LEVEL_CONSTRAINTS.get(level, f"词汇难度应匹配{level}水平。")
+    system = f"""You are a skilled English writer. Your task is to write engaging, natural English articles.
+
+CRITICAL RULES:
+1. You MUST write the ENTIRE article in English ONLY.
+2. You are STRICTLY FORBIDDEN from using any Chinese characters or other non-English languages in the article.
+3. The title must also be in English.
+4. Incorporate the given vocabulary words naturally into the article context.
+5. VOCABULARY CONSTRAINT (STRICT): {constraint}
+6. You MUST NOT use any word that exceeds the specified level syllabus. If a concept requires a higher-level word, find a simpler synonym or rephrase the sentence using allowed vocabulary.
+7. After writing, mentally scan each sentence and replace any word that might be above the target level with a simpler alternative."""
+    word_list = ", ".join(words)
+    prompt = f"""Write an English article using the following words: {word_list}
+
+Requirements:
+- Word count: approximately {word_count} words
+- Genre: {genre}
+- Theme: {theme}
+- Vocabulary level: {level}
+- STRICT vocabulary ceiling: Every single word in the article MUST be within the {level} syllabus. NO exceptions.
+- If any required word itself seems above the {level} syllabus, still include it (it is the target word), but ensure ALL other surrounding words stay within level.
+- Ensure each target word is naturally integrated into the article context
+- The article must have a title. Put the title on a separate line at the beginning, prefixed with "标题："
+- The ENTIRE output must be in English ONLY. Do NOT include any Chinese or other languages.
+- Do NOT include any self-check notes, lists of replaced words, or explanations at the end.
+
+Output the article content directly. No extra explanations."""
+    return await chat_completion(system, prompt, temperature=0.7)
 
 
 async def translate_article(article: str, words: list) -> str:
@@ -73,14 +140,20 @@ async def translate_article(article: str, words: list) -> str:
 
 
 async def process_tts_text(article: str) -> str:
-    system = "You are a text processing assistant for speech synthesis."
-    prompt = f"""请将以下英文文章转换为适合语音合成的朗读文本。
+    system = """You are a text processing assistant for speech synthesis (TTS).
 
-要求:
-1. 保持英文原文完整，不要翻译成中文
-2. 可以适当添加[停顿]、[吸气]等音频标签让朗读更自然生动
-3. 仅输出要朗读的纯文本，不要有任何解释、说明或额外内容
+CRITICAL RULES:
+1. The input article is in English. You MUST keep it in English ONLY.
+2. You are STRICTLY FORBIDDEN from translating any content into Chinese or adding any Chinese text.
+3. Only add TSS markup tags like [pause], [breath] to make speech more natural.
+4. Output only the plain reading text. No explanations, no notes, no extra content."""
+    prompt = f"""Convert the following English article into a reading text suitable for speech synthesis.
 
-文章:
+Requirements:
+1. Keep the original English text completely intact. Do NOT translate into Chinese.
+2. You may add [pause], [breath] or other TTS tags to make the reading more natural and expressive.
+3. Output ONLY the plain text to be read aloud. No explanations, no notes, no extra content of any kind.
+
+Article:
 {article}"""
     return await chat_completion(system, prompt, temperature=0.3)

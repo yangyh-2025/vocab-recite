@@ -1,11 +1,28 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from database import init_db
 from routers import words, articles, settings
 import os
+import sys
+import traceback
+import logging
+from datetime import datetime
 
 os.makedirs("data", exist_ok=True)
+
+# 配置日志同时输出到终端和文件
+log_file = os.path.join(os.path.dirname(__file__), "error.log")
+logging.basicConfig(
+    level=logging.DEBUG,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    handlers=[
+        logging.StreamHandler(sys.stdout),
+        logging.FileHandler(log_file, encoding="utf-8"),
+    ],
+)
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -15,6 +32,16 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Vocab Recite API", lifespan=lifespan)
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    logger.error(f"未捕获异常: {exc}")
+    logger.error(traceback.format_exc())
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"服务器内部错误: {str(exc)}"},
+    )
 
 app.add_middleware(
     CORSMiddleware,

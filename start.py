@@ -4,10 +4,31 @@
 import subprocess
 import sys
 import os
-import signal
+
+
+def check_dependencies():
+    """检查后端依赖是否已安装"""
+    missing = []
+    for module in ["fastapi", "uvicorn", "aiosqlite", "openpyxl", "httpx"]:
+        try:
+            __import__(module)
+        except ImportError:
+            missing.append(module)
+    if missing:
+        print("=" * 50)
+        print("错误：缺少以下 Python 依赖包")
+        for m in missing:
+            print(f"  - {m}")
+        print()
+        print("请先在项目根目录安装依赖：")
+        print("  pip install -r backend/requirements.txt")
+        print("=" * 50)
+        sys.exit(1)
 
 
 def main():
+    check_dependencies()
+
     backend_dir = os.path.join(os.path.dirname(__file__), "backend")
     frontend_dir = os.path.join(os.path.dirname(__file__), "frontend")
 
@@ -16,7 +37,6 @@ def main():
     backend_proc = subprocess.Popen(
         backend_cmd,
         cwd=backend_dir,
-        creationflags=subprocess.CREATE_NEW_CONSOLE if sys.platform == "win32" else 0,
     )
 
     # 启动前端
@@ -25,7 +45,6 @@ def main():
         frontend_cmd,
         cwd=frontend_dir,
         shell=True if sys.platform == "win32" else False,
-        creationflags=subprocess.CREATE_NEW_CONSOLE if sys.platform == "win32" else 0,
     )
 
     print("=" * 50)

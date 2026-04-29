@@ -53,9 +53,9 @@ export default function Settings() {
   }, [form])
 
   const handleSave = async () => {
-    const values = await form.validateFields()
-    setSaving(true)
     try {
+      const values = await form.validateFields()
+      setSaving(true)
       const payload = Object.entries(values).map(([key, value]) => ({
         key,
         value: String(value || ''),
