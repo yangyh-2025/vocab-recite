@@ -1,0 +1,76 @@
+import base64
+import io
+import numpy as np
+import soundfile as sf
+from openai import AsyncOpenAI
+from database import get_db
+
+
+async def get_tts_config():
+    async with get_db() as db:
+        async with db.execute("SELECT key, value FROM settings WHERE key LIKE 'tts_%' OR key LIKE 'llm_%'") as cursor:
+            rows = await cursor.fetchall()
+            config = {row["key"]: row["value"] for row in rows}
+
+    tts_api_key = config.get("tts_api_key", "")
+    tts_base_url = config.get("tts_base_url", "")
+    tts_model = config.get("tts_model", "")
+    tts_voice = config.get("tts_voice", "Chloe")
+
+    if not tts_api_key:
+        tts_api_key = config.get("llm_api_key", "")
+    if not tts_base_url:
+        tts_base_url = config.get("llm_base_url", "")
+    if not tts_model:
+        tts_model = config.get("llm_model", "")
+
+    return {
+        "api_key": tts_api_key,
+        "base_url": tts_base_url,
+        "model": tts_model,
+        "voice": tts_voice,
+    }
+
+
+async def generate_tts_audio(processed_text: str) -> bytes:
+    config = await get_tts_config()
+    api_key = config["api_key"]
+    base_url = config["base_url"]
+    model = config["model"]
+    voice = config["voice"]
+
+    if not api_key or not base_url or not model:
+        raise ValueError("TTS配置不完整，请先在设置页面配置模型")
+
+    client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+
+    completion = await client.chat.completions.create(
+        model=model,
+        messages=[
+            {"role": "user", "content": "甜美、清亮、女声、英文、语速偏快"},
+            {"role": "assistant", "content": processed_text},
+        ],
+        audio={"format": "pcm16", "voice": voice},
+        stream=True,
+    )
+
+    chunks = []
+    async for chunk in completion:
+        if not chunk.choices:
+            continue
+        delta = chunk.choices[0].delta
+        audio = getattr(delta, "audio", None)
+        if audio and isinstance(audio, dict) and "data" in audio:
+            pcm_bytes = base64.b64decode(audio["data"])
+            chunks.append(pcm_bytes)
+
+    if not chunks:
+        raise ValueError("未收到TTS音频数据")
+
+    all_pcm = b"".join(chunks)
+    np_pcm = np.frombuffer(all_pcm, dtype=np.int16).astype(np.float32) / 32768.0
+
+    buffer = io.BytesIO()
+    sf.write(buffer, np_pcm, samplerate=24000, format="WAV")
+    buffer.seek(0)
+    return buffer.read()
