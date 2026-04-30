@@ -1,9 +1,12 @@
 import base64
 import io
+import logging
 import numpy as np
 import soundfile as sf
 from openai import AsyncOpenAI
 from database import get_db
+
+logger = logging.getLogger(__name__)
 
 
 async def get_tts_config():
@@ -44,25 +47,39 @@ async def generate_tts_audio(processed_text: str) -> bytes:
 
     client = AsyncOpenAI(api_key=api_key, base_url=base_url)
 
-    completion = await client.chat.completions.create(
-        model=model,
-        messages=[
-            {"role": "user", "content": "甜美、清亮、女声、英文、语速偏快"},
-            {"role": "assistant", "content": processed_text},
-        ],
-        audio={"format": "pcm16", "voice": voice},
-        stream=True,
-    )
+    try:
+        completion = await client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "user", "content": "甜美、清亮、女声、英文、语速偏快"},
+                {"role": "assistant", "content": processed_text},
+            ],
+            audio={"format": "pcm16", "voice": voice},
+            stream=True,
+        )
+    except Exception as e:
+        await client.close()
+        raise RuntimeError(f"TTS 请求发送失败: {e}") from e
 
     chunks = []
-    async for chunk in completion:
-        if not chunk.choices:
-            continue
-        delta = chunk.choices[0].delta
-        audio = getattr(delta, "audio", None)
-        if audio and isinstance(audio, dict) and "data" in audio:
-            pcm_bytes = base64.b64decode(audio["data"])
-            chunks.append(pcm_bytes)
+    try:
+        async for chunk in completion:
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            audio = getattr(delta, "audio", None)
+            if audio and isinstance(audio, dict) and "data" in audio:
+                pcm_bytes = base64.b64decode(audio["data"])
+                chunks.append(pcm_bytes)
+    finally:
+        try:
+            await completion.close()
+        except Exception:
+            pass
+        try:
+            await client.close()
+        except Exception:
+            pass
 
     if not chunks:
         raise ValueError("未收到TTS音频数据")

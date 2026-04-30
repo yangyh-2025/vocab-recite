@@ -49,6 +49,57 @@ async def chat_completion(system_prompt: str, user_prompt: str, temperature: flo
         return data["choices"][0]["message"]["content"]
 
 
+async def chat_completion_stream(system_prompt: str, user_prompt: str, temperature: float = 0.7):
+    config = await get_llm_config()
+    api_key = config.get("llm_api_key", "")
+    base_url = config.get("llm_base_url", "").rstrip("/")
+    model = config.get("llm_model", "")
+
+    if not api_key or not base_url or not model:
+        raise ValueError("LLM配置不完整，请先在设置页面配置模型")
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "temperature": temperature,
+        "stream": True,
+    }
+
+    logger.debug(f"LLM stream request payload: {json.dumps(payload, ensure_ascii=False)}")
+
+    async with httpx.AsyncClient(timeout=120.0) as client:
+        async with client.stream("POST", f"{base_url}/chat/completions", headers=headers, json=payload) as response:
+            try:
+                response.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                body = await exc.response.aread()
+                body_text = body.decode("utf-8", errors="replace")
+                logger.error(f"LLM stream API error: status={exc.response.status_code}, body={body_text}")
+                raise RuntimeError(f"LLM API错误 ({exc.response.status_code}): {body_text}") from exc
+
+            async for line in response.aiter_lines():
+                if not line.startswith("data: "):
+                    continue
+                data = line[6:]
+                if data == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data)
+                    delta = chunk["choices"][0]["delta"]
+                    content = delta.get("content", "")
+                    if content:
+                        yield content
+                except (json.JSONDecodeError, KeyError, IndexError):
+                    continue
+
+
 LEVEL_CONSTRAINTS = {
     "小学": (
         "只允许使用小学英语考纲词汇（约800词）。"
@@ -137,6 +188,39 @@ async def translate_article(article: str, words: list) -> str:
 
 请直接输出中文译文，不要额外解释。"""
     return await chat_completion(system, prompt, temperature=0.5)
+
+
+async def lookup_word(phrase: str) -> str:
+    system = """You are an expert English dictionary powered by AI. When given a word or phrase, provide a comprehensive, structured explanation.
+
+CRITICAL RULES:
+1. You MUST respond with a single valid JSON object. No markdown, no extra text before or after the JSON.
+2. All explanations (meanings, notes) MUST be in Chinese.
+3. Example sentences should be in English with Chinese translations.
+4. If the input is a phrase or idiom, treat it as a whole and explain its meaning as a phrase.
+5. Be accurate and natural. Do not invent meanings.
+
+Required JSON structure:
+{
+  "phrase": "original word or phrase",
+  "phonetic": "phonetic symbol",
+  "definitions": [
+    {"pos": "n.", "meaning": "中文释义"},
+    {"pos": "v.", "meaning": "中文释义"}
+  ],
+  "collocations": [
+    {"phrase": "collocation or phrase", "meaning": "中文意思"}
+  ],
+  "examples": [
+    {"en": "English example sentence", "cn": "中文翻译"}
+  ],
+  "note": "用法说明或常见搭配提示，没有则留空字符串"
+}"""
+    prompt = f'Explain the word/phrase: "{phrase}"'
+    chunks = []
+    async for chunk in chat_completion_stream(system, prompt, temperature=0.3):
+        chunks.append(chunk)
+    return "".join(chunks)
 
 
 async def process_tts_text(article: str) -> str:

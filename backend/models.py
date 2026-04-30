@@ -42,6 +42,14 @@ class ArticleOut(BaseModel):
     created_at: str
 
 
+class LookupRequest(BaseModel):
+    phrase: str
+
+
+class CachePreloadRequest(BaseModel):
+    words: list[str]
+
+
 class SettingsUpdate(BaseModel):
     key: str
     value: str

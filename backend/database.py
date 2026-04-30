@@ -40,6 +40,19 @@ async def init_db():
                 value TEXT NOT NULL
             )
         """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS lookup_cache (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                phrase TEXT NOT NULL UNIQUE,
+                result TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        # Add audio_data column if not exists (migration)
+        try:
+            await db.execute("ALTER TABLE lookup_cache ADD COLUMN audio_data BLOB")
+        except Exception:
+            pass
         await db.commit()
 
 
