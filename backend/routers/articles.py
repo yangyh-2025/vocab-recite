@@ -135,6 +135,21 @@ async def get_article(article_id: int):
             return article
 
 
+@router.delete("/{article_id}")
+async def delete_article(article_id: int):
+    async with get_db() as db:
+        async with db.execute(
+            "SELECT id FROM articles WHERE id = ?", (article_id,)
+        ) as cursor:
+            row = await cursor.fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="文章不存在")
+
+        await db.execute("DELETE FROM articles WHERE id = ?", (article_id,))
+        await db.commit()
+        return {"message": "删除成功"}
+
+
 @router.get("/{article_id}/audio")
 async def get_audio(article_id: int):
     async with get_db() as db:

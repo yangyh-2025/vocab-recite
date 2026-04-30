@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams } from 'react-router-dom'
 import { Card, Spin, message, Tag, Space, Typography, Button, Divider } from 'antd'
-import { SoundOutlined } from '@ant-design/icons'
-import { articleApi, lookupApi } from '../services/api'
+import { SoundOutlined, PlusOutlined, CheckOutlined } from '@ant-design/icons'
+import { articleApi, lookupApi, wordApi } from '../services/api'
 import AudioPlayer from '../components/AudioPlayer'
 
 interface Article {
@@ -53,6 +53,7 @@ export default function ArticleView() {
   const [selectedPhrase, setSelectedPhrase] = useState('')
   const [lookupResult, setLookupResult] = useState<LookupResult | null>(null)
   const [lookupLoading, setLookupLoading] = useState(false)
+  const [addedWords, setAddedWords] = useState<Set<string>>(new Set())
   const audioRef = useRef<HTMLAudioElement | null>(null)
 
   useEffect(() => {
@@ -157,6 +158,23 @@ export default function ArticleView() {
       // Ignore autoplay errors
     })
   }, [selectedPhrase])
+
+  const handleAddToWordBank = useCallback(async () => {
+    if (!lookupResult) return
+    const word = lookupResult.phrase || selectedPhrase
+    try {
+      const res = await wordApi.batchAdd([word])
+      const { added, skipped } = res.data
+      if (added > 0) {
+        message.success(`「${word}」已加入单词库`)
+      } else if (skipped > 0) {
+        message.info(`「${word}」已在单词库中`)
+      }
+      setAddedWords((prev) => new Set(prev).add(word.toLowerCase()))
+    } catch {
+      message.error('加入单词库失败')
+    }
+  }, [lookupResult, selectedPhrase])
 
   const renderHighlightedContent = (content: string, words: string[]) => {
     if (!words.length) return content
@@ -265,12 +283,31 @@ export default function ArticleView() {
                     </Text>
                   )}
                 </div>
-                <Button
-                  type="text"
-                  icon={<SoundOutlined />}
-                  onClick={playTtsAgain}
-                  title="播放发音"
-                />
+                <Space>
+                  <Button
+                    type="text"
+                    icon={<SoundOutlined />}
+                    onClick={playTtsAgain}
+                    title="播放发音"
+                  />
+                  <Button
+                    type="text"
+                    icon={
+                      addedWords.has(
+                        (lookupResult.phrase || selectedPhrase).toLowerCase()
+                      ) ? (
+                        <CheckOutlined />
+                      ) : (
+                        <PlusOutlined />
+                      )
+                    }
+                    onClick={handleAddToWordBank}
+                    disabled={addedWords.has(
+                      (lookupResult.phrase || selectedPhrase).toLowerCase()
+                    )}
+                    title="加入单词库"
+                  />
+                </Space>
               </div>
 
               {/* Definitions */}

@@ -32,6 +32,7 @@ export const articleApi = {
   }) => api.post('/articles/generate', data),
   list: () => api.get('/articles'),
   get: (id: number) => api.get(`/articles/${id}`),
+  delete: (id: number) => api.delete(`/articles/${id}`),
   getAudio: (id: number) => `/api/articles/${id}/audio`,
 }
 

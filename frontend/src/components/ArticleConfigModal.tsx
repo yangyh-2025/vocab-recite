@@ -12,7 +12,7 @@ interface Props {
 const genres = ['议论文', '记叙文', '说明文', '散文', '对话']
 const themes = ['军事', '科技', '文化', '生活', '校园', '职场', '自然', '历史']
 const levels = ['小学', '初中', '高中', '四级', '六级', '考研', '专四', '专八', '雅思', '托福']
-const wordCounts = [100, 200, 300, 400, 500, 800, 1000]
+const wordCounts = [100, 150, 200, 250, 300]
 
 export default function ArticleConfigModal({ open, selectedWords, onClose, onSuccess }: Props) {
   const [form] = Form.useForm()
@@ -53,7 +53,7 @@ export default function ArticleConfigModal({ open, selectedWords, onClose, onSuc
         form={form}
         layout="vertical"
         initialValues={{
-          word_count: 300,
+          word_count: 100,
           genre: '记叙文',
           theme: '生活',
           word_level: '六级',

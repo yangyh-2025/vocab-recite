@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Card, Table, Tag, Space, message } from 'antd'
-import { EyeOutlined } from '@ant-design/icons'
+import { Card, Table, Tag, Space, message, Button, Popconfirm } from 'antd'
+import { EyeOutlined, DeleteOutlined } from '@ant-design/icons'
 import { articleApi } from '../services/api'
 
 interface ArticleItem {
@@ -17,6 +17,8 @@ interface ArticleItem {
 export default function History() {
   const [articles, setArticles] = useState<ArticleItem[]>([])
   const [loading, setLoading] = useState(false)
+  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([])
+  const [deleting, setDeleting] = useState(false)
   const navigate = useNavigate()
 
   const fetchArticles = async () => {
@@ -34,6 +36,21 @@ export default function History() {
   useEffect(() => {
     fetchArticles()
   }, [])
+
+  const handleDelete = async (ids: number[]) => {
+    if (!ids.length) return
+    setDeleting(true)
+    try {
+      await Promise.all(ids.map((id) => articleApi.delete(id)))
+      message.success(`已删除 ${ids.length} 篇文章`)
+      setSelectedRowKeys([])
+      fetchArticles()
+    } catch {
+      message.error('删除失败')
+    } finally {
+      setDeleting(false)
+    }
+  }
 
   const columns = [
     { title: '标题', dataIndex: 'title', key: 'title' },
@@ -80,13 +97,54 @@ export default function History() {
           >
             查看
           </Tag>
+          <Popconfirm
+            title="确认删除"
+            description={`确定要删除「${record.title}」吗？`}
+            onConfirm={() => handleDelete([record.id])}
+            okText="删除"
+            cancelText="取消"
+            okButtonProps={{ danger: true }}
+          >
+            <Tag
+              color="red"
+              className="cursor-pointer"
+              icon={<DeleteOutlined />}
+            >
+              删除
+            </Tag>
+          </Popconfirm>
         </Space>
       ),
     },
   ]
 
+  const rowSelection = {
+    selectedRowKeys,
+    onChange: (keys: React.Key[]) => setSelectedRowKeys(keys),
+  }
+
+  const selectedCount = selectedRowKeys.length
+
   return (
-    <Card title="历史记录">
+    <Card
+      title="历史记录"
+      extra={
+        selectedCount > 0 && (
+          <Popconfirm
+            title="确认批量删除"
+            description={`确定要删除选中的 ${selectedCount} 篇文章吗？`}
+            onConfirm={() => handleDelete(selectedRowKeys as number[])}
+            okText="删除"
+            cancelText="取消"
+            okButtonProps={{ danger: true, loading: deleting }}
+          >
+            <Button danger icon={<DeleteOutlined />} loading={deleting}>
+              删除选中 ({selectedCount})
+            </Button>
+          </Popconfirm>
+        )
+      }
+    >
       <Table
         rowKey="id"
         dataSource={articles}
@@ -94,6 +152,7 @@ export default function History() {
         loading={loading}
         pagination={{ pageSize: 15 }}
         scroll={{ x: 'max-content' }}
+        rowSelection={rowSelection}
       />
     </Card>
   )

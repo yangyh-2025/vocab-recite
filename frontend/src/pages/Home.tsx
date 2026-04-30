@@ -214,7 +214,7 @@ export default function Home() {
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontWeight: 500, fontSize: 15 }}>{record.word}</div>
         <div style={{ fontSize: 12, color: '#888', marginTop: 2 }}>
-          <Tag size="small">{record.gen_count}次</Tag>
+          <Tag>{record.gen_count}次</Tag>
           <span style={{ marginLeft: 8 }}>
             {new Date(record.created_at).toLocaleDateString()}
           </span>
@@ -281,7 +281,7 @@ export default function Home() {
 
   return (
     <div className="space-y-4">
-      <Card>
+      <Card loading={loading}>
         <Space className="mb-4 flex-wrap">
           <Button
             type="primary"
