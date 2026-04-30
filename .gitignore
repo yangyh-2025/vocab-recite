@@ -61,3 +61,7 @@ temp/
 *.tmp
 *.temp
 .omc/
+
+# Local data & tool artifacts
+.superpowers/
+lib/
