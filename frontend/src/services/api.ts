@@ -35,11 +35,28 @@ export const articleApi = {
   getAudio: (id: number) => `/api/articles/${id}/audio`,
 }
 
+export const lookupApi = {
+  lookup: (phrase: string) => api.post('/lookup', { phrase }),
+  getAudioUrl: (phrase: string) =>
+    `/api/lookup/tts?phrase=${encodeURIComponent(phrase)}`,
+}
+
 export const settingsApi = {
   get: () => api.get('/settings'),
   update: (settings: { key: string; value: string }[]) =>
     api.put('/settings', settings),
   getTtsVoices: () => api.get('/settings/tts-voices'),
+}
+
+export const cacheApi = {
+  batchPreload: (words: string[], signal?: AbortSignal) => {
+    return fetch('/api/cache/batch-preload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ words }),
+      signal,
+    })
+  },
 }
 
 export default api

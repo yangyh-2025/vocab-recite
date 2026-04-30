@@ -1,9 +1,11 @@
+import { useState } from 'react'
 import { Routes, Route, Link, useLocation } from 'react-router-dom'
-import { Layout, Menu } from 'antd'
+import { Layout, Menu, Button, Drawer } from 'antd'
 import {
   BookOutlined,
   HistoryOutlined,
   SettingOutlined,
+  MenuOutlined,
 } from '@ant-design/icons'
 import Home from './pages/Home'
 import ArticleView from './pages/ArticleView'
@@ -20,19 +22,44 @@ const menuItems = [
 
 function App() {
   const location = useLocation()
+  const [drawerOpen, setDrawerOpen] = useState(false)
 
   return (
     <Layout className="min-h-screen">
-      <Header className="flex items-center bg-white shadow-sm px-6">
-        <div className="text-xl font-bold mr-8 text-gray-800">Vocab Recite</div>
-        <Menu
-          mode="horizontal"
-          selectedKeys={[location.pathname]}
-          items={menuItems}
-          className="flex-1 border-b-0"
+      <Header className="flex items-center bg-white shadow-sm px-4 md:px-6">
+        <div className="text-lg md:text-xl font-bold mr-4 md:mr-8 text-gray-800 shrink-0">Vocab Recite</div>
+        <div className="flex-1 hidden md:block">
+          <Menu
+            mode="horizontal"
+            selectedKeys={[location.pathname]}
+            items={menuItems}
+            className="border-b-0"
+          />
+        </div>
+        <Button
+          type="text"
+          icon={<MenuOutlined />}
+          onClick={() => setDrawerOpen(true)}
+          className="md:hidden ml-auto text-lg"
+          size="large"
         />
       </Header>
-      <Content className="p-6 max-w-6xl mx-auto w-full">
+      <Drawer
+        title="菜单"
+        placement="right"
+        onClose={() => setDrawerOpen(false)}
+        open={drawerOpen}
+        width={200}
+        bodyStyle={{ padding: 0 }}
+      >
+        <Menu
+          mode="inline"
+          selectedKeys={[location.pathname]}
+          items={menuItems}
+          onClick={() => setDrawerOpen(false)}
+        />
+      </Drawer>
+      <Content className="p-4 md:p-6 mx-auto w-full max-w-full xl:max-w-6xl">
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/article/:id" element={<ArticleView />} />

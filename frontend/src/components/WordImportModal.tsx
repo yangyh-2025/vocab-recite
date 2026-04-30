@@ -57,7 +57,7 @@ export default function WordImportModal({ open, onClose, onSuccess }: Props) {
       open={open}
       onCancel={onClose}
       footer={null}
-      width={560}
+      style={{ maxWidth: '100vw', top: 20 }}
     >
       <Tabs
         items={[

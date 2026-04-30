@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams } from 'react-router-dom'
-import { Card, Spin, message, Tag, Space, Typography } from 'antd'
-import { articleApi } from '../services/api'
+import { Card, Spin, message, Tag, Space, Typography, Button, Divider } from 'antd'
+import { SoundOutlined } from '@ant-design/icons'
+import { articleApi, lookupApi } from '../services/api'
 import AudioPlayer from '../components/AudioPlayer'
 
 interface Article {
@@ -18,12 +19,41 @@ interface Article {
   created_at: string
 }
 
-const { Title, Paragraph } = Typography
+interface LookupDefinition {
+  pos: string
+  meaning: string
+}
+
+interface LookupCollocation {
+  phrase: string
+  meaning: string
+}
+
+interface LookupExample {
+  en: string
+  cn: string
+}
+
+interface LookupResult {
+  phrase: string
+  phonetic: string
+  definitions: LookupDefinition[]
+  collocations: LookupCollocation[]
+  examples: LookupExample[]
+  note: string
+}
+
+const { Title, Paragraph, Text } = Typography
 
 export default function ArticleView() {
   const { id } = useParams<{ id: string }>()
   const [article, setArticle] = useState<Article | null>(null)
   const [loading, setLoading] = useState(true)
+
+  const [selectedPhrase, setSelectedPhrase] = useState('')
+  const [lookupResult, setLookupResult] = useState<LookupResult | null>(null)
+  const [lookupLoading, setLookupLoading] = useState(false)
+  const audioRef = useRef<HTMLAudioElement | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -48,6 +78,85 @@ export default function ArticleView() {
     fetchArticle()
     return () => controller.abort()
   }, [id])
+
+  // Handle text selection lookup + TTS
+  useEffect(() => {
+    if (!selectedPhrase) {
+      setLookupResult(null)
+      return
+    }
+
+    let cancelled = false
+
+    const doLookup = async () => {
+      setLookupLoading(true)
+      try {
+        const res = await lookupApi.lookup(selectedPhrase)
+        if (!cancelled) {
+          setLookupResult(res.data)
+        }
+      } catch {
+        if (!cancelled) {
+          message.error('查询失败')
+        }
+      } finally {
+        if (!cancelled) {
+          setLookupLoading(false)
+        }
+      }
+    }
+
+    const playTts = () => {
+      const url = lookupApi.getAudioUrl(selectedPhrase)
+      if (audioRef.current) {
+        audioRef.current.pause()
+        audioRef.current.src = ''
+      }
+      const audio = new Audio(url)
+      audioRef.current = audio
+      audio.play().catch(() => {
+        // Ignore autoplay errors (browser policy)
+      })
+    }
+
+    doLookup()
+    playTts()
+
+    return () => {
+      cancelled = true
+    }
+  }, [selectedPhrase])
+
+  const handleMouseUp = useCallback(() => {
+    const selection = window.getSelection()
+    if (!selection) return
+    const text = selection.toString().trim()
+    if (!text) {
+      setSelectedPhrase('')
+      return
+    }
+    // Only allow English letters, spaces, hyphens, apostrophes
+    const cleaned = text.replace(/[^a-zA-Z\s\-'']/g, '').trim()
+    if (cleaned.length < 1) {
+      setSelectedPhrase('')
+      return
+    }
+    setSelectedPhrase(cleaned)
+  }, [])
+
+  const playTtsAgain = useCallback(() => {
+    if (!selectedPhrase) return
+    const url = lookupApi.getAudioUrl(selectedPhrase)
+    if (audioRef.current) {
+      audioRef.current.pause()
+      audioRef.current.src = ''
+    }
+    const audio = new Audio(url)
+    audioRef.current = audio
+    audio.play().catch(() => {
+      // Ignore autoplay errors
+    })
+  }, [selectedPhrase])
 
   const renderHighlightedContent = (content: string, words: string[]) => {
     if (!words.length) return content
@@ -82,39 +191,160 @@ export default function ArticleView() {
   }
 
   return (
-    <div className="space-y-4">
-      <Card>
-        <Title level={3}>{article.title}</Title>
-        <Space className="mb-4">
-          <Tag color="blue">{article.genre}</Tag>
-          <Tag color="green">{article.theme}</Tag>
-          <Tag color="orange">{article.word_level}</Tag>
-          <Tag>{article.word_count}词</Tag>
-        </Space>
-        <AudioPlayer src={articleApi.getAudio(article.id)} />
-      </Card>
+    <div className="flex flex-col lg:flex-row gap-4">
+      {/* Left: Article content */}
+      <div className="flex-1 space-y-4 min-w-0">
+        <Card>
+          <Title level={3}>{article.title}</Title>
+          <Space className="mb-4">
+            <Tag color="blue">{article.genre}</Tag>
+            <Tag color="green">{article.theme}</Tag>
+            <Tag color="orange">{article.word_level}</Tag>
+            <Tag>{article.word_count}词</Tag>
+          </Space>
+          <AudioPlayer src={articleApi.getAudio(article.id)} />
+        </Card>
 
-      <Card title="英文原文">
-        <Paragraph className="text-lg leading-relaxed whitespace-pre-wrap">
-          {renderHighlightedContent(article.content, article.words)}
-        </Paragraph>
-      </Card>
+        <Card title="英文原文">
+          <Paragraph
+            className="text-base md:text-lg leading-relaxed whitespace-pre-wrap select-text cursor-text"
+            onMouseUp={handleMouseUp}
+            onTouchEnd={handleMouseUp}
+          >
+            {renderHighlightedContent(article.content, article.words)}
+          </Paragraph>
+        </Card>
 
-      <Card title="中文译文">
-        <Paragraph className="text-lg leading-relaxed whitespace-pre-wrap text-gray-700">
-          {article.translation}
-        </Paragraph>
-      </Card>
+        <Card title="中文译文">
+          <Paragraph className="text-lg leading-relaxed whitespace-pre-wrap text-gray-700">
+            {article.translation}
+          </Paragraph>
+        </Card>
 
-      <Card title="重点单词" size="small">
-        <Space wrap>
-          {article.words.map((w) => (
-            <Tag key={w} color="gold">
-              {w}
-            </Tag>
-          ))}
-        </Space>
-      </Card>
+        <Card title="重点单词" size="small">
+          <Space wrap>
+            {article.words.map((w) => (
+              <Tag key={w} color="gold">
+                {w}
+              </Tag>
+            ))}
+          </Space>
+        </Card>
+      </div>
+
+      {/* Right: Dictionary panel */}
+      <div className="w-full lg:w-80 shrink-0">
+        <Card
+          title="AI 词典"
+          className="lg:sticky lg:top-4"
+          styles={{ body: { padding: '16px' } }}
+        >
+          {!selectedPhrase && !lookupResult && (
+            <div className="text-center text-gray-400 py-8">
+              <Text type="secondary">选中单词或短语查看释义</Text>
+            </div>
+          )}
+
+          {selectedPhrase && lookupLoading && (
+            <div className="flex justify-center py-8">
+              <Spin />
+            </div>
+          )}
+
+          {lookupResult && (
+            <div className="space-y-4">
+              {/* Word header */}
+              <div className="flex items-center justify-between">
+                <div>
+                  <Text strong className="text-lg">
+                    {lookupResult.phrase || selectedPhrase}
+                  </Text>
+                  {lookupResult.phonetic && (
+                    <Text type="secondary" className="ml-2">
+                      {lookupResult.phonetic}
+                    </Text>
+                  )}
+                </div>
+                <Button
+                  type="text"
+                  icon={<SoundOutlined />}
+                  onClick={playTtsAgain}
+                  title="播放发音"
+                />
+              </div>
+
+              {/* Definitions */}
+              {lookupResult.definitions && lookupResult.definitions.length > 0 && (
+                <div>
+                  <Text strong type="secondary" className="block mb-2">
+                    释义
+                  </Text>
+                  <div className="space-y-1">
+                    {lookupResult.definitions.map((d, i) => (
+                      <div key={i}>
+                        <Tag color="blue">
+                          {d.pos}
+                        </Tag>
+                        <Text>{d.meaning}</Text>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Collocations */}
+              {lookupResult.collocations && lookupResult.collocations.length > 0 && (
+                <div>
+                  <Text strong type="secondary" className="block mb-2">
+                    常用搭配
+                  </Text>
+                  <div className="space-y-1">
+                    {lookupResult.collocations.map((c, i) => (
+                      <div key={i}>
+                        <Text code className="text-xs">
+                          {c.phrase}
+                        </Text>
+                        <Text type="secondary" className="ml-2 text-sm">
+                          {c.meaning}
+                        </Text>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Examples */}
+              {lookupResult.examples && lookupResult.examples.length > 0 && (
+                <div>
+                  <Text strong type="secondary" className="block mb-2">
+                    例句
+                  </Text>
+                  <div className="space-y-2">
+                    {lookupResult.examples.map((ex, i) => (
+                      <div key={i}>
+                        <Text className="block text-sm">{ex.en}</Text>
+                        <Text type="secondary" className="block text-sm">
+                          {ex.cn}
+                        </Text>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Note */}
+              {lookupResult.note && (
+                <div>
+                  <Divider style={{ margin: '8px 0' }} />
+                  <Text type="warning" className="text-sm block">
+                    {lookupResult.note}
+                  </Text>
+                </div>
+              )}
+            </div>
+          )}
+        </Card>
+      </div>
     </div>
   )
 }

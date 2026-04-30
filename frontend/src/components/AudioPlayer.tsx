@@ -81,18 +81,19 @@ export default function AudioPlayer({ src }: Props) {
     <div className="flex items-center gap-3 bg-gray-50 rounded-lg p-3">
       <audio ref={audioRef} src={src} preload="metadata" />
       <Button
-        type="text"
+        type="default"
         icon={playing ? <PauseCircleOutlined /> : <PlayCircleOutlined />}
         onClick={toggle}
-        className="text-xl"
+        size="large"
+        className="shrink-0"
       />
       <Slider
         value={progress}
         onChange={onSliderChange}
-        className="flex-1"
+        className="flex-1 min-w-0"
         tooltip={{ formatter: null }}
       />
-      <span className="text-sm text-gray-500 w-20 text-right">
+      <span className="text-sm text-gray-500 text-right whitespace-nowrap">
         {formatTime(currentTime)} / {formatTime(duration)}
       </span>
     </div>

@@ -47,7 +47,7 @@ export default function ArticleConfigModal({ open, selectedWords, onClose, onSuc
       open={open}
       onCancel={onClose}
       footer={null}
-      width={480}
+      style={{ maxWidth: '100vw', top: 20 }}
     >
       <Form
         form={form}

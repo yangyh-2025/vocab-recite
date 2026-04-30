@@ -93,6 +93,7 @@ export default function History() {
         columns={columns}
         loading={loading}
         pagination={{ pageSize: 15 }}
+        scroll={{ x: 'max-content' }}
       />
     </Card>
   )
