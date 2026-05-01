@@ -84,20 +84,20 @@ async def batch_preload(request: CachePreloadRequest):
         async def process_text_and_audio(word: str):
             async with semaphore:
                 try:
-                    result_text = await asyncio.wait_for(lookup_word(word), timeout=60.0)
+                    result_text = await asyncio.wait_for(lookup_word(word), timeout=45.0)
                     json.loads(result_text)
                 except asyncio.TimeoutError:
                     logger.error(f"Cache preload text timeout for '{word}'")
-                    return {"phrase": word, "status": "error", "message": "翻译请求超时（60秒）"}
+                    return {"phrase": word, "status": "error", "message": "翻译请求超时（45秒）"}
                 except Exception as e:
                     logger.error(f"Cache preload text failed for '{word}': {e}")
                     return {"phrase": word, "status": "error", "message": str(e)}
 
                 try:
-                    audio_data = await asyncio.wait_for(generate_tts_audio(word), timeout=60.0)
+                    audio_data = await asyncio.wait_for(generate_tts_audio(word), timeout=30.0)
                 except asyncio.TimeoutError:
                     logger.warning(f"Cache preload audio timeout for '{word}'")
-                    return {"phrase": word, "status": "error", "message": "音频请求超时（60秒）"}
+                    return {"phrase": word, "status": "error", "message": "音频请求超时（30秒）"}
                 except Exception as e:
                     logger.warning(f"Cache preload audio failed for '{word}': {e}")
                     return {"phrase": word, "status": "error", "message": f"翻译成功但音频生成失败: {e}"}
@@ -114,10 +114,10 @@ async def batch_preload(request: CachePreloadRequest):
         async def process_audio_only(word: str):
             async with semaphore:
                 try:
-                    audio_data = await asyncio.wait_for(generate_tts_audio(word), timeout=60.0)
+                    audio_data = await asyncio.wait_for(generate_tts_audio(word), timeout=30.0)
                 except asyncio.TimeoutError:
                     logger.warning(f"Cache preload audio timeout for '{word}'")
-                    return {"phrase": word, "status": "error", "message": "音频请求超时（60秒）"}
+                    return {"phrase": word, "status": "error", "message": "音频请求超时（30秒）"}
                 except Exception as e:
                     logger.warning(f"Cache preload audio failed for '{word}': {e}")
                     return {"phrase": word, "status": "error", "message": str(e)}
@@ -149,6 +149,10 @@ async def batch_preload(request: CachePreloadRequest):
 
         for i in range(0, len(all_words), BATCH_SIZE):
             batch = all_words[i:i + BATCH_SIZE]
+            batch_num = i // BATCH_SIZE + 1
+            total_batches = (len(all_words) + BATCH_SIZE - 1) // BATCH_SIZE
+            logger.info(f"Cache preload batch {batch_num}/{total_batches} started ({len(batch)} words)")
+
             tasks = [asyncio.create_task(process_with_retry(w, p)) for w, p in batch]
             for completed in asyncio.as_completed(tasks):
                 result = await completed
@@ -157,6 +161,8 @@ async def batch_preload(request: CachePreloadRequest):
                 elif result["status"] == "error":
                     failed_count += 1
                 yield f'data: {json.dumps(result)}\n\n'
+
+            logger.info(f"Cache preload batch {batch_num}/{total_batches} completed")
 
         summary = {
             "total": len(words),

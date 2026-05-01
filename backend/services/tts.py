@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import io
 import logging
@@ -48,22 +49,36 @@ async def generate_tts_audio(processed_text: str) -> bytes:
     client = AsyncOpenAI(api_key=api_key, base_url=base_url)
 
     try:
-        completion = await client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "user", "content": "甜美、清亮、女声、英文、语速偏快"},
-                {"role": "assistant", "content": processed_text},
-            ],
-            audio={"format": "pcm16", "voice": voice},
-            stream=True,
+        completion = await asyncio.wait_for(
+            client.chat.completions.create(
+                model=model,
+                messages=[
+                    {"role": "user", "content": "甜美、清亮、女声、英文、语速偏快"},
+                    {"role": "assistant", "content": processed_text},
+                ],
+                audio={"format": "pcm16", "voice": voice},
+                stream=True,
+            ),
+            timeout=15.0,
         )
+    except asyncio.TimeoutError:
+        await client.close()
+        raise RuntimeError("TTS 请求连接超时（15秒）")
     except Exception as e:
         await client.close()
         raise RuntimeError(f"TTS 请求发送失败: {e}") from e
 
     chunks = []
+    chunk_timeout = 10.0
+    max_chunks = 10000
+
     try:
-        async for chunk in completion:
+        for _ in range(max_chunks):
+            try:
+                chunk = await asyncio.wait_for(completion.__anext__(), timeout=chunk_timeout)
+            except StopAsyncIteration:
+                break
+
             if not chunk.choices:
                 continue
             delta = chunk.choices[0].delta
@@ -71,6 +86,10 @@ async def generate_tts_audio(processed_text: str) -> bytes:
             if audio and isinstance(audio, dict) and "data" in audio:
                 pcm_bytes = base64.b64decode(audio["data"])
                 chunks.append(pcm_bytes)
+        else:
+            raise RuntimeError("TTS 音频流 chunk 数量超过限制")
+    except asyncio.TimeoutError:
+        raise RuntimeError(f"TTS 音频流读取超时：单个数据块超过{chunk_timeout}秒未返回")
     finally:
         try:
             await completion.close()
