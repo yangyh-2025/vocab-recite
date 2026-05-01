@@ -25,7 +25,7 @@ export const wordApi = {
 export const articleApi = {
   generate: (data: {
     word_ids: number[]
-    word_count: number
+    word_count?: number
     genre: string
     theme: string
     word_level: string

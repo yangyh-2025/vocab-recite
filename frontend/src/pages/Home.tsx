@@ -72,7 +72,15 @@ export default function Home() {
   const handleBatchSelect = (groupWords: Word[], count: number | 'all') => {
     const ids = (count === 'all' ? groupWords : groupWords.slice(0, count))
       .map((w) => w.id)
-    setSelectedRowKeys((prev) => [...new Set([...prev, ...ids])])
+    setSelectedRowKeys((prev) => {
+      const otherKeys = prev.filter((k) => !ids.includes(k as number))
+      const combined = [...otherKeys, ...ids]
+      if (combined.length > 30) {
+        message.warning('最多只能选择30个词，已自动限制')
+        return combined.slice(0, 30)
+      }
+      return combined
+    })
   }
 
   const grouped = useMemo(() => {
@@ -126,6 +134,10 @@ export default function Home() {
       groupWords.some((w) => w.id === k)
     ),
     onChange: (keys) => {
+      if (keys.length > 30) {
+        message.warning('最多只能选择30个词')
+        keys = keys.slice(0, 30)
+      }
       const groupIds = new Set(groupWords.map((w) => w.id))
       const otherKeys = selectedRowKeys.filter((k) => !groupIds.has(k as number))
       setSelectedRowKeys([...otherKeys, ...keys])
@@ -203,6 +215,10 @@ export default function Home() {
         checked={selectedRowKeys.includes(record.id)}
         onChange={(e) => {
           if (e.target.checked) {
+            if (selectedRowKeys.length >= 30) {
+              message.warning('最多只能选择30个词')
+              return
+            }
             setSelectedRowKeys((prev) => [...prev, record.id])
           } else {
             setSelectedRowKeys((prev) =>
@@ -299,11 +315,14 @@ export default function Home() {
           <Button
             type="primary"
             icon={<ThunderboltOutlined />}
-            disabled={!selectedRowKeys.length}
+            disabled={!selectedRowKeys.length || selectedRowKeys.length > 30}
             onClick={() => setGenOpen(true)}
           >
-            生成文章 ({selectedRowKeys.length})
+            生成文章 ({selectedRowKeys.length}/30)
           </Button>
+          {selectedRowKeys.length > 30 && (
+            <span style={{ color: '#ff4d4f', fontSize: 13 }}>最多选择30个词</span>
+          )}
         </Space>
         <Input.Search
           placeholder="搜索单词"

@@ -3,7 +3,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from database import get_db
 from models import ArticleConfig, ArticleOut
-from services.llm import generate_article, translate_article, process_tts_text
+from services.llm import generate_article, translate_article, process_tts_text, _compute_word_count
 from services.tts import generate_tts_audio
 import json
 import io
@@ -29,7 +29,7 @@ async def generate_article_endpoint(config: ArticleConfig):
 
     try:
         article_text = await generate_article(
-            words, config.word_count, config.genre, config.theme, config.word_level
+            words, config.genre, config.theme, config.word_level
         )
     except Exception as e:
         logger.error(f"文章生成失败: {e}")
@@ -65,6 +65,11 @@ async def generate_article_endpoint(config: ArticleConfig):
         logger.error(traceback.format_exc())
         raise HTTPException(status_code=500, detail=f"TTS音频生成失败: {str(e)}")
 
+    word_count_for_db = config.word_count
+    if word_count_for_db is None:
+        min_w, max_w = _compute_word_count(len(words))
+        word_count_for_db = (min_w + max_w) // 2
+
     async with get_db() as db:
         cursor = await db.execute(
             """INSERT INTO articles
@@ -78,7 +83,7 @@ async def generate_article_endpoint(config: ArticleConfig):
                 config.word_level,
                 config.genre,
                 config.theme,
-                config.word_count,
+                word_count_for_db,
                 tts_prompt,
                 "Chloe",
                 audio_data,

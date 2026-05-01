@@ -145,29 +145,45 @@ LEVEL_CONSTRAINTS = {
 }
 
 
-async def generate_article(words: list, word_count: int, genre: str, theme: str, level: str) -> str:
+def _compute_word_count(n: int) -> tuple[int, int]:
+    target = max(50, n * 8)
+    min_w = int(target * 0.85)
+    max_w = int(target * 1.15)
+    return min_w, max_w
+
+
+async def generate_article(words: list, genre: str, theme: str, level: str) -> str:
     constraint = LEVEL_CONSTRAINTS.get(level, f"词汇难度应匹配{level}水平。")
-    system = f"""You are a skilled English writer. Your task is to write engaging, natural English articles.
+    n = len(words)
+    min_w, max_w = _compute_word_count(n)
+    system = f"""You are a skilled English writer who specializes in writing exam-style compositions.
 
 CRITICAL RULES:
 1. You MUST write the ENTIRE article in English ONLY.
 2. You are STRICTLY FORBIDDEN from using any Chinese characters or other non-English languages in the article.
 3. The title must also be in English.
-4. Incorporate the given vocabulary words naturally into the article context.
-5. VOCABULARY CONSTRAINT (STRICT): {constraint}
-6. You MUST NOT use any word that exceeds the specified level syllabus. If a concept requires a higher-level word, find a simpler synonym or rephrase the sentence using allowed vocabulary.
-7. After writing, mentally scan each sentence and replace any word that might be above the target level with a simpler alternative."""
+4. VOCABULARY CONSTRAINT (STRICT): {constraint}
+5. You MUST NOT use any word that exceeds the specified level syllabus. If a concept requires a higher-level word, find a simpler synonym or rephrase the sentence using allowed vocabulary.
+6. After writing, mentally scan each sentence and replace any word that might be above the target level with a simpler alternative."""
     word_list = ", ".join(words)
     prompt = f"""Write an English article using the following words: {word_list}
 
 Requirements:
-- Word count: approximately {word_count} words
 - Genre: {genre}
-- Theme: {theme}
+- Theme range: {theme}
 - Vocabulary level: {level}
+- Word count: between {min_w} and {max_w} words. Keep it as short as possible while remaining a complete, coherent piece.
 - STRICT vocabulary ceiling: Every single word in the article MUST be within the {level} syllabus. NO exceptions.
 - If any required word itself seems above the {level} syllabus, still include it (it is the target word), but ensure ALL other surrounding words stay within level.
-- Ensure each target word is naturally integrated into the article context
+
+CRITICAL QUALITY REQUIREMENTS:
+1. SPECIFIC ANGLE: The theme "{theme}" is only a broad range. You MUST choose a specific, concrete sub-topic or scenario within this range. Do NOT write a generic essay titled with the theme word itself. For example, if the theme is "科技", write about "My First Experience with a Smart Translator" or "How QR Codes Changed My Morning Routine" — NOT a broad essay titled "Technology".
+2. EXAM-STYLE QUALITY: The article should read like an authentic exam composition at the {level} level — clear thesis, coherent structure (beginning-middle-end), natural transitions, and purposeful content. Avoid hollow, repetitive, or filler sentences.
+3. ORGANIC WHOLE: The article must feel like one unified piece written by a single author with a clear intention. It must NOT read like a collection of unrelated sentences stitched together to accommodate vocabulary words. Every sentence should serve the central idea.
+4. NATURAL INTEGRATION: Incorporate the target words naturally into the flow. If a target word cannot be naturally woven in without breaking coherence, you may omit it. Quality and fluency take priority over word coverage.
+5. NO PADDING: Do not add unnecessary introductions, conclusions, or transitional phrases just to inflate word count. Be concise.
+
+Format:
 - The article must have a title. Put the title on a separate line at the beginning, prefixed with "标题："
 - The ENTIRE output must be in English ONLY. Do NOT include any Chinese or other languages.
 - Do NOT include any self-check notes, lists of replaced words, or explanations at the end.

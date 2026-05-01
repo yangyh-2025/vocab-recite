@@ -22,7 +22,7 @@ class WordImportResponse(BaseModel):
 
 class ArticleConfig(BaseModel):
     word_ids: List[int]
-    word_count: int
+    word_count: Optional[int] = None
     genre: str
     theme: str
     word_level: str
