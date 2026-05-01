@@ -11,10 +11,14 @@ logger = logging.getLogger(__name__)
 
 
 async def get_tts_config():
+    """Read TTS config (with fallback to LLM keys) from the admin.* namespace."""
     async with get_db() as db:
-        async with db.execute("SELECT key, value FROM settings WHERE key LIKE 'tts_%' OR key LIKE 'llm_%'") as cursor:
+        async with db.execute(
+            "SELECT key, value FROM settings "
+            "WHERE key LIKE 'admin.tts_%' OR key LIKE 'admin.llm_%'"
+        ) as cursor:
             rows = await cursor.fetchall()
-            config = {row["key"]: row["value"] for row in rows}
+            config = {row["key"][len("admin."):]: row["value"] for row in rows}
 
     tts_api_key = config.get("tts_api_key", "")
     tts_base_url = config.get("tts_base_url", "")
@@ -44,7 +48,7 @@ async def generate_tts_audio(processed_text: str) -> bytes:
     voice = config["voice"]
 
     if not api_key or not base_url or not model:
-        raise ValueError("TTS配置不完整，请先在设置页面配置模型")
+        raise ValueError("TTS配置不完整，请先在管理后台配置模型")
 
     client = AsyncOpenAI(api_key=api_key, base_url=base_url)
 

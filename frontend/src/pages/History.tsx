@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Card, Table, Tag, Space, message, Button, Popconfirm } from 'antd'
+import { Card, Table, Space, message, Button, Popconfirm } from 'antd'
 import { EyeOutlined, DeleteOutlined } from '@ant-design/icons'
 import { articleApi } from '../services/api'
 
@@ -21,7 +21,7 @@ export default function History() {
   const [deleting, setDeleting] = useState(false)
   const navigate = useNavigate()
 
-  const fetchArticles = async () => {
+  const fetchArticles = useCallback(async () => {
     setLoading(true)
     try {
       const res = await articleApi.list()
@@ -31,13 +31,13 @@ export default function History() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
 
   useEffect(() => {
     fetchArticles()
-  }, [])
+  }, [fetchArticles])
 
-  const handleDelete = async (ids: number[]) => {
+  const handleDelete = useCallback(async (ids: number[]) => {
     if (!ids.length) return
     setDeleting(true)
     try {
@@ -50,53 +50,77 @@ export default function History() {
     } finally {
       setDeleting(false)
     }
-  }
+  }, [fetchArticles])
 
-  const columns = [
-    { title: '标题', dataIndex: 'title', key: 'title' },
+  const columns = useMemo(() => [
+    {
+      title: '标题',
+      dataIndex: 'title',
+      key: 'title',
+      render: (v: string) => (
+        <span className="font-medium text-[var(--apple-text)]">{v}</span>
+      ),
+    },
     {
       title: '题材',
       dataIndex: 'genre',
       key: 'genre',
-      render: (v: string) => <Tag color="blue">{v}</Tag>,
+      render: (v: string) => (
+        <span className="rounded-full bg-[rgba(0,122,255,0.08)] px-2.5 py-0.5 text-xs font-medium text-[var(--apple-blue)]">
+          {v}
+        </span>
+      ),
     },
     {
       title: '主题',
       dataIndex: 'theme',
       key: 'theme',
-      render: (v: string) => <Tag color="green">{v}</Tag>,
+      render: (v: string) => (
+        <span className="rounded-full bg-[#F2F2F7] px-2.5 py-0.5 text-xs font-medium text-[var(--apple-text-secondary)]">
+          {v}
+        </span>
+      ),
     },
     {
       title: '水平',
       dataIndex: 'word_level',
       key: 'word_level',
-      render: (v: string) => <Tag color="orange">{v}</Tag>,
+      render: (v: string) => (
+        <span className="rounded-full bg-[#F2F2F7] px-2.5 py-0.5 text-xs font-medium text-[var(--apple-text-secondary)]">
+          {v}
+        </span>
+      ),
     },
     {
       title: '字数',
       dataIndex: 'word_count',
       key: 'word_count',
-      render: (v: number) => `${v}词`,
+      render: (v: number) => (
+        <span className="text-sm text-[var(--apple-text-secondary)]">{v}词</span>
+      ),
     },
     {
       title: '生成时间',
       dataIndex: 'created_at',
       key: 'created_at',
-      render: (v: string) => new Date(v).toLocaleString(),
+      render: (v: string) => (
+        <span className="text-sm text-[var(--apple-text-secondary)]">
+          {new Date(v).toLocaleString()}
+        </span>
+      ),
     },
     {
       title: '操作',
       key: 'action',
       render: (_: unknown, record: ArticleItem) => (
         <Space>
-          <Tag
-            color="blue"
-            className="cursor-pointer"
+          <Button
+            type="text"
             icon={<EyeOutlined />}
             onClick={() => navigate(`/article/${record.id}`)}
-          >
-            查看
-          </Tag>
+            className="rounded-lg text-[var(--apple-blue)]"
+            title="查看"
+          />
           <Popconfirm
             title="确认删除"
             description={`确定要删除「${record.title}」吗？`}
@@ -105,18 +129,18 @@ export default function History() {
             cancelText="取消"
             okButtonProps={{ danger: true }}
           >
-            <Tag
-              color="red"
-              className="cursor-pointer"
+            <Button
+              type="text"
+              danger
               icon={<DeleteOutlined />}
-            >
-              删除
-            </Tag>
+              className="rounded-lg"
+              title="删除"
+            />
           </Popconfirm>
         </Space>
       ),
     },
-  ]
+  ], [navigate, handleDelete])
 
   const rowSelection = {
     selectedRowKeys,
@@ -126,34 +150,43 @@ export default function History() {
   const selectedCount = selectedRowKeys.length
 
   return (
-    <Card
-      title="历史记录"
-      extra={
-        selectedCount > 0 && (
-          <Popconfirm
-            title="确认批量删除"
-            description={`确定要删除选中的 ${selectedCount} 篇文章吗？`}
-            onConfirm={() => handleDelete(selectedRowKeys as number[])}
-            okText="删除"
-            cancelText="取消"
-            okButtonProps={{ danger: true, loading: deleting }}
-          >
-            <Button danger icon={<DeleteOutlined />} loading={deleting}>
-              删除选中 ({selectedCount})
-            </Button>
-          </Popconfirm>
-        )
-      }
-    >
-      <Table
-        rowKey="id"
-        dataSource={articles}
-        columns={columns}
-        loading={loading}
-        pagination={{ pageSize: 15 }}
-        scroll={{ x: 'max-content' }}
-        rowSelection={rowSelection}
-      />
-    </Card>
+    <div className="page-fade-in space-y-4">
+      <Card
+        title={
+          <span className="text-lg font-semibold">历史记录</span>
+        }
+        extra={
+          selectedCount > 0 && (
+            <Popconfirm
+              title="确认批量删除"
+              description={`确定要删除选中的 ${selectedCount} 篇文章吗？`}
+              onConfirm={() => handleDelete(selectedRowKeys as number[])}
+              okText="删除"
+              cancelText="取消"
+              okButtonProps={{ danger: true, loading: deleting }}
+            >
+              <Button
+                danger
+                icon={<DeleteOutlined />}
+                loading={deleting}
+                className="rounded-xl"
+              >
+                删除选中 ({selectedCount})
+              </Button>
+            </Popconfirm>
+          )
+        }
+      >
+        <Table
+          rowKey="id"
+          dataSource={articles}
+          columns={columns}
+          loading={loading}
+          pagination={{ pageSize: 15 }}
+          scroll={{ x: 'max-content' }}
+          rowSelection={rowSelection}
+        />
+      </Card>
+    </div>
   )
 }

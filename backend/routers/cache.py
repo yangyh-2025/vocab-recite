@@ -1,9 +1,12 @@
-import json
 import asyncio
+import json
 import logging
-from fastapi import APIRouter
+
+from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
+
 from database import get_db
+from deps import get_current_user_or_admin
 from models import CachePreloadRequest
 from services.llm import lookup_word
 from services.tts import generate_tts_audio
@@ -42,7 +45,10 @@ async def _save_audio_only(db, phrase: str, audio_data: bytes) -> None:
 
 
 @router.post("/batch-preload")
-async def batch_preload(request: CachePreloadRequest):
+async def batch_preload(
+    request: CachePreloadRequest,
+    user: dict = Depends(get_current_user_or_admin),
+):
     words = list(
         dict.fromkeys(w.strip().lower() for w in request.words if w.strip())
     )

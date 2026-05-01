@@ -53,7 +53,7 @@ export default function WordImportModal({ open, onClose, onSuccess }: Props) {
 
   return (
     <Modal
-      title="导入单词"
+      title={<span className="text-lg font-semibold">导入单词</span>}
       open={open}
       onCancel={onClose}
       footer={null}
@@ -65,14 +65,22 @@ export default function WordImportModal({ open, onClose, onSuccess }: Props) {
             key: 'text',
             label: '文本导入',
             children: (
-              <div className="space-y-4">
+              <div className="space-y-4 pt-2">
                 <Input.TextArea
                   rows={8}
                   placeholder="输入单词，用逗号、分号或换行分隔"
                   value={text}
                   onChange={(e) => setText(e.target.value)}
+                  className="rounded-xl"
                 />
-                <Button type="primary" loading={loading} onClick={handleTextImport} block>
+                <Button
+                  type="primary"
+                  loading={loading}
+                  onClick={handleTextImport}
+                  block
+                  className="rounded-xl"
+                  size="large"
+                >
                   导入
                 </Button>
               </div>
@@ -82,10 +90,17 @@ export default function WordImportModal({ open, onClose, onSuccess }: Props) {
             key: 'excel',
             label: 'Excel导入',
             children: (
-              <div className="space-y-4 py-4">
-                <p className="text-gray-500">上传Excel文件，第一列（A列）为单词即可</p>
+              <div className="space-y-4 py-6">
+                <p className="text-sm text-[var(--apple-text-secondary)]">
+                  上传Excel文件，第一列（A列）为单词即可
+                </p>
                 <Upload beforeUpload={handleFileUpload} accept=".xlsx,.xls" maxCount={1}>
-                  <Button icon={<UploadOutlined />} loading={loading}>
+                  <Button
+                    icon={<UploadOutlined />}
+                    loading={loading}
+                    className="rounded-xl"
+                    size="large"
+                  >
                     选择Excel文件
                   </Button>
                 </Upload>

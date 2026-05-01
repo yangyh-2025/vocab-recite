@@ -1,28 +1,37 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import {
   Card,
-  Form,
-  Input,
-  Select,
   Button,
   message,
-  Divider,
   Typography,
   Progress,
   Space,
   List,
+  Input,
+  Descriptions,
 } from 'antd'
-import { SaveOutlined, DownloadOutlined, PlayCircleOutlined, CloseCircleOutlined } from '@ant-design/icons'
+import {
+  DownloadOutlined,
+  PlayCircleOutlined,
+  CloseCircleOutlined,
+  ExportOutlined,
+} from '@ant-design/icons'
 import { settingsApi, wordApi, cacheApi } from '../services/api'
 
-const { Title } = Typography
+const { Title, Paragraph } = Typography
 const { TextArea } = Input
 
+interface SettingsView {
+  llm_base_url?: string
+  llm_model?: string
+  tts_base_url?: string
+  tts_model?: string
+  tts_voice?: string
+}
+
 export default function Settings() {
-  const [form] = Form.useForm()
   const [loading, setLoading] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [voices, setVoices] = useState<{ value: string; label: string }[]>([])
+  const [settingsView, setSettingsView] = useState<SettingsView>({})
 
   const [cacheWords, setCacheWords] = useState('')
   const [cacheLoading, setCacheLoading] = useState(false)
@@ -35,22 +44,20 @@ export default function Settings() {
     const fetchSettings = async () => {
       setLoading(true)
       try {
-        const [settingsRes, voicesRes] = await Promise.all([
-          settingsApi.get(),
-          settingsApi.getTtsVoices(),
-        ])
+        const settingsRes = await settingsApi.get()
         if (!cancelled) {
-          form.setFieldsValue(settingsRes.data)
-          setVoices(
-            voicesRes.data.map((v: { id: string; name: string }) => ({
-              value: v.id,
-              label: v.name,
-            }))
-          )
+          const data = settingsRes.data || {}
+          setSettingsView({
+            llm_base_url: data.llm_base_url,
+            llm_model: data.llm_model,
+            tts_base_url: data.tts_base_url,
+            tts_model: data.tts_model,
+            tts_voice: data.tts_voice,
+          })
         }
-      } catch {
+      } catch (err) {
         if (!cancelled) {
-          message.error('获取配置失败')
+          console.error('settings fetch failed', err)
         }
       } finally {
         if (!cancelled) {
@@ -60,37 +67,21 @@ export default function Settings() {
     }
     fetchSettings()
     return () => { cancelled = true }
-  }, [form])
+  }, [])
 
-  const handleSave = async () => {
-    try {
-      const values = await form.validateFields()
-      setSaving(true)
-      const payload = Object.entries(values).map(([key, value]) => ({
-        key,
-        value: String(value || ''),
-      }))
-      await settingsApi.update(payload)
-      message.success('配置已保存')
-    } catch {
-      message.error('保存失败')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const handleImportFromWords = async () => {
+  const handleImportFromWords = useCallback(async () => {
     try {
       const res = await wordApi.list()
       const words = res.data.map((w: { word: string }) => w.word)
       setCacheWords(words.join('\n'))
       message.success(`已导入 ${words.length} 个单词`)
-    } catch {
+    } catch (err) {
+      console.error('import from words failed', err)
       message.error('导入单词库失败')
     }
-  }
+  }, [])
 
-  const handleCachePreload = async () => {
+  const handleCachePreload = useCallback(async () => {
     const words = cacheWords
       .split(/[\n,，;；]/)
       .map((w) => w.trim())
@@ -161,20 +152,25 @@ export default function Settings() {
       if (e instanceof Error && e.name === 'AbortError') {
         message.info('已停止预热')
       } else {
+        console.error('cache preload failed', e)
         message.error(`缓存预热失败: ${e instanceof Error ? e.message : String(e)}`)
       }
     } finally {
       setCacheLoading(false)
       abortControllerRef.current = null
     }
-  }
+  }, [cacheWords])
 
-  const handleStopPreload = () => {
+  const handleStopPreload = useCallback(() => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort()
       abortControllerRef.current = null
     }
-  }
+  }, [])
+
+  const handleOpenAdmin = useCallback(() => {
+    window.open('/admin/login', '_blank', 'noopener,noreferrer')
+  }, [])
 
   const progressPercent =
     cacheProgress.total > 0
@@ -186,66 +182,62 @@ export default function Settings() {
       : 0
 
   return (
-    <div className="max-w-2xl mx-auto space-y-4 px-0 md:px-0">
+    <div className="page-fade-in mx-auto max-w-2xl space-y-4 px-0 md:px-0">
+      {/* Model Config Notice */}
       <Card loading={loading}>
-        <Form form={form} layout="vertical">
-          <Title level={4}>LLM 配置（文章生成 + 翻译 + TTS加工）</Title>
-          <Form.Item
-            label="API Key"
-            name="llm_api_key"
-            rules={[{ required: true, message: '请输入API Key' }]}
-          >
-            <Input.Password placeholder="sk-..." />
-          </Form.Item>
-          <Form.Item
-            label="Base URL"
-            name="llm_base_url"
-            rules={[{ required: true, message: '请输入Base URL' }]}
-          >
-            <Input placeholder="https://api.example.com/v1" />
-          </Form.Item>
-          <Form.Item
-            label="Model"
-            name="llm_model"
-            rules={[{ required: true, message: '请输入模型名称' }]}
-          >
-            <Input placeholder="gpt-4o / claude-3-5-sonnet" />
-          </Form.Item>
+        <Title level={4} className="!mb-3 !text-lg">
+          模型配置
+        </Title>
+        <Paragraph className="!mb-4 text-[14px] text-[var(--apple-text-secondary)]">
+          LLM 与 TTS 模型已统一由管理员在管理后台配置。如有需要，请联系管理员调整。
+        </Paragraph>
 
-          <Divider />
+        <Descriptions
+          size="small"
+          column={1}
+          bordered
+          className="mb-4"
+          items={[
+            {
+              key: 'llm_base_url',
+              label: 'LLM Base URL',
+              children: settingsView.llm_base_url || <span className="text-[var(--apple-text-tertiary)]">未配置</span>,
+            },
+            {
+              key: 'llm_model',
+              label: 'LLM Model',
+              children: settingsView.llm_model || <span className="text-[var(--apple-text-tertiary)]">未配置</span>,
+            },
+            {
+              key: 'tts_base_url',
+              label: 'TTS Base URL',
+              children: settingsView.tts_base_url || <span className="text-[var(--apple-text-tertiary)]">沿用 LLM</span>,
+            },
+            {
+              key: 'tts_model',
+              label: 'TTS Model',
+              children: settingsView.tts_model || <span className="text-[var(--apple-text-tertiary)]">未配置</span>,
+            },
+            {
+              key: 'tts_voice',
+              label: 'TTS 音色',
+              children: settingsView.tts_voice || <span className="text-[var(--apple-text-tertiary)]">默认</span>,
+            },
+          ]}
+        />
 
-          <Title level={4}>TTS 配置（音频生成）</Title>
-          <p className="text-gray-500 text-sm mb-4">
-            留空则使用LLM的API Key和Base URL
-          </p>
-          <Form.Item label="API Key" name="tts_api_key">
-            <Input.Password placeholder="留空则使用LLM的API Key" />
-          </Form.Item>
-          <Form.Item label="Base URL" name="tts_base_url">
-            <Input placeholder="留空则使用LLM的Base URL" />
-          </Form.Item>
-          <Form.Item label="Model" name="tts_model">
-            <Input placeholder="mimo-v2.5-tts" />
-          </Form.Item>
-          <Form.Item label="音色" name="tts_voice">
-            <Select options={voices} placeholder="选择音色" />
-          </Form.Item>
-
-          <Form.Item>
-            <Button
-              type="primary"
-              icon={<SaveOutlined />}
-              loading={saving}
-              onClick={handleSave}
-            >
-              保存配置
-            </Button>
-          </Form.Item>
-        </Form>
+        <Button
+          icon={<ExportOutlined />}
+          onClick={handleOpenAdmin}
+          className="rounded-xl"
+        >
+          前往管理后台
+        </Button>
       </Card>
 
-      <Card title="缓存预热">
-        <p className="text-gray-500 text-sm mb-4">
+      {/* Cache Preload */}
+      <Card title={<span className="text-lg font-semibold">缓存预热</span>}>
+        <p className="mb-4 text-sm text-[var(--apple-text-secondary)]">
           提前为常用词汇生成翻译缓存，划词时可即时加载，无需等待模型响应。
         </p>
         <TextArea
@@ -253,12 +245,15 @@ export default function Settings() {
           placeholder="输入要缓存的单词，每行一个，或用逗号/分号分隔"
           value={cacheWords}
           onChange={(e) => setCacheWords(e.target.value)}
+          className="rounded-xl"
         />
-        <Space className="mt-3 flex-wrap">
+        <Space className="mt-4 flex-wrap">
           <Button
             icon={<DownloadOutlined />}
             onClick={handleImportFromWords}
             disabled={cacheLoading}
+            className="rounded-xl"
+            size="large"
           >
             从单词库导入
           </Button>
@@ -267,6 +262,8 @@ export default function Settings() {
               danger
               icon={<CloseCircleOutlined />}
               onClick={handleStopPreload}
+              className="rounded-xl"
+              size="large"
             >
               停止预热
             </Button>
@@ -275,6 +272,8 @@ export default function Settings() {
               type="primary"
               icon={<PlayCircleOutlined />}
               onClick={handleCachePreload}
+              className="rounded-xl"
+              size="large"
             >
               开始预热缓存
             </Button>
@@ -282,9 +281,14 @@ export default function Settings() {
         </Space>
 
         {cacheProgress.total > 0 && (
-          <div className="mt-4">
-            <Progress percent={progressPercent} status={cacheLoading ? 'active' : undefined} />
-            <p className="text-sm text-gray-600">
+          <div className="mt-5">
+            <Progress
+              percent={progressPercent}
+              status={cacheLoading ? 'active' : undefined}
+              strokeColor="var(--apple-blue)"
+              trailColor="#E5E5EA"
+            />
+            <p className="mt-2 text-sm text-[var(--apple-text-secondary)]">
               总词数 {cacheProgress.total} · 已跳过 {cacheProgress.skipped} · 已生成{' '}
               {cacheProgress.cached} · 失败 {cacheProgress.failed}
             </p>
@@ -292,14 +296,16 @@ export default function Settings() {
         )}
 
         {failedWords.length > 0 && (
-          <div className="mt-3">
-            <p className="text-sm text-red-500">以下词汇缓存失败：</p>
+          <div className="mt-4">
+            <p className="mb-2 text-sm text-[var(--apple-red)]">以下词汇缓存失败：</p>
             <List
               size="small"
               bordered
               dataSource={failedWords}
-              renderItem={(item) => <List.Item>{item}</List.Item>}
-              className="mt-1"
+              renderItem={(item) => (
+                <List.Item className="text-sm">{item}</List.Item>
+              )}
+              className="mt-1 rounded-xl"
             />
           </div>
         )}

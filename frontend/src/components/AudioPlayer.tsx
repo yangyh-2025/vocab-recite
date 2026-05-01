@@ -1,6 +1,5 @@
-import { useRef, useState, useEffect } from 'react'
-import { Button, Slider } from 'antd'
-import { PlayCircleOutlined, PauseCircleOutlined } from '@ant-design/icons'
+import { useRef, useState, useEffect, useCallback } from 'react'
+import { PauseCircleOutlined, PlayCircleOutlined } from '@ant-design/icons'
 
 interface Props {
   src: string
@@ -8,6 +7,7 @@ interface Props {
 
 export default function AudioPlayer({ src }: Props) {
   const audioRef = useRef<HTMLAudioElement>(null)
+  const progressRef = useRef<HTMLDivElement>(null)
   const [playing, setPlaying] = useState(false)
   const [progress, setProgress] = useState(0)
   const [duration, setDuration] = useState(0)
@@ -51,7 +51,7 @@ export default function AudioPlayer({ src }: Props) {
     }
   }, [src])
 
-  const toggle = () => {
+  const toggle = useCallback(() => {
     const audio = audioRef.current
     if (!audio) return
     if (playing) {
@@ -60,40 +60,54 @@ export default function AudioPlayer({ src }: Props) {
       audio.play().catch(() => setPlaying(false))
     }
     setPlaying(!playing)
-  }
+  }, [playing])
 
-  const onSliderChange = (value: number) => {
+  const handleProgressClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const bar = progressRef.current
     const audio = audioRef.current
-    if (!audio || !duration) return
-    audio.currentTime = (value / 100) * duration
-    setProgress(value)
+    if (!bar || !audio || !duration) return
+    const rect = bar.getBoundingClientRect()
+    const percent = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+    audio.currentTime = percent * duration
+    setProgress(percent * 100)
     setCurrentTime(audio.currentTime)
-  }
+  }, [duration])
 
-  const formatTime = (s: number) => {
+  const formatTime = useCallback((s: number) => {
     if (!s || !isFinite(s) || isNaN(s)) return '0:00'
     const m = Math.floor(s / 60)
     const sec = Math.floor(s % 60)
     return `${m}:${sec.toString().padStart(2, '0')}`
-  }
+  }, [])
 
   return (
-    <div className="flex items-center gap-3 bg-gray-50 rounded-lg p-3">
+    <div className="audio-player">
       <audio ref={audioRef} src={src} preload="metadata" />
-      <Button
-        type="default"
-        icon={playing ? <PauseCircleOutlined /> : <PlayCircleOutlined />}
+
+      <button
+        className="audio-player-btn"
         onClick={toggle}
-        size="large"
-        className="shrink-0"
-      />
-      <Slider
-        value={progress}
-        onChange={onSliderChange}
-        className="flex-1 min-w-0"
-        tooltip={{ formatter: null }}
-      />
-      <span className="text-sm text-gray-500 text-right whitespace-nowrap">
+        aria-label={playing ? '暂停' : '播放'}
+      >
+        {playing ? <PauseCircleOutlined /> : <PlayCircleOutlined />}
+      </button>
+
+      <div
+        ref={progressRef}
+        className="audio-progress-bar"
+        onClick={handleProgressClick}
+      >
+        <div
+          className="audio-progress-fill"
+          style={{ width: `${progress}%` }}
+        />
+        <div
+          className="audio-progress-thumb"
+          style={{ left: `${progress}%` }}
+        />
+      </div>
+
+      <span className="audio-time">
         {formatTime(currentTime)} / {formatTime(duration)}
       </span>
     </div>

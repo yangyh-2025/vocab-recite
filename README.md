@@ -1,4 +1,4 @@
-# Vocab Recite - AI辅助背单词
+# 文章背词 - AI辅助背单词
 
 通过AI生成包含目标单词的英文文章，配合中文译文和AI语音朗读，帮助高效记忆单词。
 
@@ -102,7 +102,7 @@ npm run dev
 ## 项目结构
 
 ```
-vocab-recite/
+vocab-recite/    # 项目目录（兼容旧路径名）
 ├── backend/              # FastAPI后端
 │   ├── main.py           # 应用入口
 │   ├── database.py       # SQLite数据库

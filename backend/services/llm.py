@@ -7,10 +7,17 @@ logger = logging.getLogger(__name__)
 
 
 async def get_llm_config():
+    """Read LLM config from the admin.* namespace.
+
+    Returned dict uses bare keys (``llm_api_key``, ``llm_base_url``, ``llm_model``)
+    to keep call-sites unchanged.
+    """
     async with get_db() as db:
-        async with db.execute("SELECT key, value FROM settings WHERE key LIKE 'llm_%'") as cursor:
+        async with db.execute(
+            "SELECT key, value FROM settings WHERE key LIKE 'admin.llm_%'"
+        ) as cursor:
             rows = await cursor.fetchall()
-            config = {row["key"]: row["value"] for row in rows}
+            config = {row["key"][len("admin."):]: row["value"] for row in rows}
     return config
 
 
@@ -21,7 +28,7 @@ async def chat_completion(system_prompt: str, user_prompt: str, temperature: flo
     model = config.get("llm_model", "")
 
     if not api_key or not base_url or not model:
-        raise ValueError("LLM配置不完整，请先在设置页面配置模型")
+        raise ValueError("LLM配置不完整，请先在管理后台配置模型")
 
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -56,7 +63,7 @@ async def chat_completion_stream(system_prompt: str, user_prompt: str, temperatu
     model = config.get("llm_model", "")
 
     if not api_key or not base_url or not model:
-        raise ValueError("LLM配置不完整，请先在设置页面配置模型")
+        raise ValueError("LLM配置不完整，请先在管理后台配置模型")
 
     headers = {
         "Authorization": f"Bearer {api_key}",

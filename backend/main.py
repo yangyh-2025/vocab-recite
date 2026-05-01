@@ -1,22 +1,30 @@
-from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
-from fastapi.middleware.cors import CORSMiddleware
-from database import init_db
-from routers import words, articles, settings, lookup, cache
+import logging
 import os
 import sys
 import traceback
-import logging
-from datetime import datetime
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from database import init_db
+from routers import admin, articles, auth, cache, lookup, membership, profile, settings, words
 
 os.makedirs("data", exist_ok=True)
 
-# 配置日志同时输出到终端和文件
+# Guard against runaway log files (the previous build wrote 1.9GB at DEBUG).
 log_file = os.path.join(os.path.dirname(__file__), "error.log")
+try:
+    if os.path.exists(log_file) and os.path.getsize(log_file) > 100 * 1024 * 1024:
+        with open(log_file, "w", encoding="utf-8") as fh:
+            fh.write("")
+except OSError:
+    pass
+
 logging.basicConfig(
-    level=logging.DEBUG,
-    format="%(asctime)s [%(levelname)s] %(message)s",
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s - %(message)s",
     handlers=[
         logging.StreamHandler(sys.stdout),
         logging.FileHandler(log_file, encoding="utf-8"),
@@ -31,7 +39,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Vocab Recite API", lifespan=lifespan)
+app = FastAPI(title="文章背词 API", lifespan=lifespan)
 
 
 @app.exception_handler(Exception)
@@ -43,19 +51,33 @@ async def global_exception_handler(request: Request, exc: Exception):
         content={"detail": f"服务器内部错误: {str(exc)}"},
     )
 
+
+_cors_default = "http://localhost:5173,http://localhost:5174"
+_cors_origins = [
+    o.strip()
+    for o in os.environ.get("CORS_ORIGINS", _cors_default).split(",")
+    if o.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://localhost:5174"],
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+# Existing public routers — Layer 2 will swap these for the user-scoped /
+# member-gated versions.
 app.include_router(words.router)
 app.include_router(articles.router)
 app.include_router(settings.router)
 app.include_router(lookup.router)
 app.include_router(cache.router)
+app.include_router(auth.router)
+app.include_router(profile.router)
+app.include_router(membership.router)
+app.include_router(admin.router)
 
 
 if __name__ == "__main__":

@@ -1,58 +1,80 @@
 #!/usr/bin/env python3
 """一键启动脚本：同时启动后端和前端开发服务器"""
 
+import os
+import signal
 import subprocess
 import sys
-import os
+
+BACKEND_PORT = 8000
+FRONTEND_PORT = 5173
 
 
 def check_dependencies():
     """检查后端依赖是否已安装"""
     missing = []
-    for module in ["fastapi", "uvicorn", "aiosqlite", "openpyxl", "httpx"]:
+    for module in ["fastapi", "uvicorn", "aiosqlite", "openpyxl", "httpx",
+                   "bcrypt", "jose", "PIL", "aiosmtplib", "cryptography",
+                   "email_validator", "tzdata"]:
         try:
             __import__(module)
         except ImportError:
             missing.append(module)
     if missing:
-        print("=" * 50)
+        print("=" * 60)
         print("错误：缺少以下 Python 依赖包")
         for m in missing:
             print(f"  - {m}")
         print()
         print("请先在项目根目录安装依赖：")
         print("  pip install -r backend/requirements.txt")
-        print("=" * 50)
+        print("=" * 60)
         sys.exit(1)
+
+
+def print_banner():
+    backend_url = f"http://localhost:{BACKEND_PORT}"
+    frontend_url = f"http://localhost:{FRONTEND_PORT}"
+    bar = "=" * 60
+
+    print()
+    print(bar)
+    print("  📚  文章背词 已启动")
+    print(bar)
+    print(f"  🌐  用户前端     {frontend_url}")
+    print(f"  🔧  后端 API     {backend_url}")
+    print(f"  📖  API 文档     {backend_url}/docs")
+    print()
+    print(f"  🛡️   管理员后台   {frontend_url}/admin/login")
+    print("       默认账号：admin")
+    print("       默认密码：admin123  （首次登录后必须修改）")
+    print()
+    print("  按 Ctrl+C 停止全部服务")
+    print(bar)
+    print()
 
 
 def main():
     check_dependencies()
 
-    backend_dir = os.path.join(os.path.dirname(__file__), "backend")
-    frontend_dir = os.path.join(os.path.dirname(__file__), "frontend")
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    backend_dir = os.path.join(base_dir, "backend")
+    frontend_dir = os.path.join(base_dir, "frontend")
 
-    # 启动后端
-    backend_cmd = [sys.executable, "-m", "uvicorn", "main:app", "--reload", "--port", "8000"]
-    backend_proc = subprocess.Popen(
-        backend_cmd,
-        cwd=backend_dir,
-    )
+    backend_cmd = [
+        sys.executable, "-m", "uvicorn", "main:app",
+        "--reload", "--port", str(BACKEND_PORT),
+    ]
+    backend_proc = subprocess.Popen(backend_cmd, cwd=backend_dir)
 
-    # 启动前端
     frontend_cmd = ["npm", "run", "dev"]
     frontend_proc = subprocess.Popen(
         frontend_cmd,
         cwd=frontend_dir,
-        shell=True if sys.platform == "win32" else False,
+        shell=(sys.platform == "win32"),
     )
 
-    print("=" * 50)
-    print("Vocab Recite 已启动")
-    print("后端: http://localhost:8000")
-    print("前端: http://localhost:5173")
-    print("按 Ctrl+C 停止")
-    print("=" * 50)
+    print_banner()
 
     try:
         backend_proc.wait()

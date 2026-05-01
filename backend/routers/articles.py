@@ -1,25 +1,54 @@
-import logging
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import StreamingResponse
-from database import get_db
-from models import ArticleConfig, ArticleOut
-from services.llm import generate_article, translate_article, process_tts_text, _compute_word_count
-from services.tts import generate_tts_audio
 import json
-import io
+import logging
+import os
 import traceback
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
+
+from database import AUDIO_DIR, get_db
+from deps import get_current_user, require_member
+from models import ArticleConfig
+from services.llm import (
+    _compute_word_count,
+    generate_article,
+    process_tts_text,
+    translate_article,
+)
+from services.tasks import auto_check_and_grant
+from services.tts import generate_tts_audio
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/articles", tags=["articles"])
 
 
+async def _safe_auto_check(user_id: int) -> None:
+    try:
+        await auto_check_and_grant(user_id)
+    except Exception as exc:
+        logger.warning("auto_check_and_grant failed for user=%s: %s", user_id, exc)
+
+
+def _audio_path_for(article_id: int) -> str:
+    return os.path.join(AUDIO_DIR, f"{article_id}.wav")
+
+
 @router.post("/generate")
-async def generate_article_endpoint(config: ArticleConfig):
+async def generate_article_endpoint(
+    config: ArticleConfig,
+    user: dict = Depends(require_member),
+):
+    user_id = user["id"]
+
+    if not config.word_ids:
+        raise HTTPException(status_code=400, detail="未选择单词")
+
     async with get_db() as db:
         placeholders = ",".join(["?"] * len(config.word_ids))
         async with db.execute(
-            f"SELECT id, word FROM words WHERE id IN ({placeholders})",
-            tuple(config.word_ids),
+            f"SELECT id, word FROM user_words "
+            f"WHERE user_id = ? AND id IN ({placeholders})",
+            (user_id, *config.word_ids),
         ) as cursor:
             rows = await cursor.fetchall()
             words = [row["word"] for row in rows]
@@ -72,10 +101,12 @@ async def generate_article_endpoint(config: ArticleConfig):
 
     async with get_db() as db:
         cursor = await db.execute(
-            """INSERT INTO articles
-            (title, content, translation, word_ids, word_level, genre, theme, word_count, tts_prompt, tts_voice, audio_data)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            """INSERT INTO user_articles
+            (user_id, title, content, translation, word_ids, word_level,
+             genre, theme, word_count, tts_prompt, tts_voice, audio_path)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
+                user_id,
                 title,
                 content,
                 translation,
@@ -86,51 +117,81 @@ async def generate_article_endpoint(config: ArticleConfig):
                 word_count_for_db,
                 tts_prompt,
                 "Chloe",
-                audio_data,
+                "",  # placeholder, set after we know article_id
             ),
         )
         article_id = cursor.lastrowid
+        audio_rel = f"audio/{article_id}.wav"
+        await db.execute(
+            "UPDATE user_articles SET audio_path = ? WHERE id = ?",
+            (audio_rel, article_id),
+        )
 
         for word_id in config.word_ids:
             await db.execute(
-                "UPDATE words SET gen_count = gen_count + 1 WHERE id = ?",
-                (word_id,),
+                "UPDATE user_words SET gen_count = gen_count + 1 "
+                "WHERE user_id = ? AND id = ?",
+                (user_id, word_id),
             )
+
+        await db.execute(
+            "UPDATE users SET generation_count = generation_count + 1 WHERE id = ?",
+            (user_id,),
+        )
         await db.commit()
+
+    # Persist audio file to disk.
+    try:
+        os.makedirs(AUDIO_DIR, exist_ok=True)
+        with open(_audio_path_for(article_id), "wb") as fh:
+            fh.write(audio_data)
+    except Exception as e:
+        logger.error(f"音频文件写入失败 article_id={article_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"音频文件写入失败: {str(e)}")
+
+    await _safe_auto_check(user_id)
 
     return {"id": article_id, "title": title}
 
 
 @router.get("")
-async def list_articles():
+async def list_articles(user: dict = Depends(get_current_user)):
+    user_id = user["id"]
     async with get_db() as db:
         async with db.execute(
-            "SELECT id, title, word_level, genre, theme, word_count, created_at FROM articles ORDER BY created_at DESC"
+            "SELECT id, title, word_level, genre, theme, word_count, created_at "
+            "FROM user_articles WHERE user_id = ? ORDER BY created_at DESC",
+            (user_id,),
         ) as cursor:
             rows = await cursor.fetchall()
             return [dict(row) for row in rows]
 
 
 @router.get("/{article_id}")
-async def get_article(article_id: int):
+async def get_article(article_id: int, user: dict = Depends(get_current_user)):
+    user_id = user["id"]
     async with get_db() as db:
         async with db.execute(
-            "SELECT * FROM articles WHERE id = ?", (article_id,)
+            "SELECT * FROM user_articles WHERE id = ? AND user_id = ?",
+            (article_id, user_id),
         ) as cursor:
             row = await cursor.fetchone()
             if not row:
                 raise HTTPException(status_code=404, detail="文章不存在")
 
             article = dict(row)
-            article.pop("audio_data", None)
-            article["word_ids"] = json.loads(article["word_ids"])
+            try:
+                article["word_ids"] = json.loads(article["word_ids"]) if article.get("word_ids") else []
+            except (TypeError, json.JSONDecodeError):
+                article["word_ids"] = []
 
             word_id_list = article["word_ids"]
             if word_id_list:
                 placeholders = ",".join(["?"] * len(word_id_list))
                 async with db.execute(
-                    f"SELECT word FROM words WHERE id IN ({placeholders})",
-                    tuple(word_id_list),
+                    f"SELECT word FROM user_words "
+                    f"WHERE user_id = ? AND id IN ({placeholders})",
+                    (user_id, *word_id_list),
                 ) as wc:
                     word_rows = await wc.fetchall()
                     article["words"] = [r["word"] for r in word_rows]
@@ -141,36 +202,52 @@ async def get_article(article_id: int):
 
 
 @router.delete("/{article_id}")
-async def delete_article(article_id: int):
+async def delete_article(article_id: int, user: dict = Depends(get_current_user)):
+    user_id = user["id"]
     async with get_db() as db:
         async with db.execute(
-            "SELECT id FROM articles WHERE id = ?", (article_id,)
+            "SELECT id FROM user_articles WHERE id = ? AND user_id = ?",
+            (article_id, user_id),
         ) as cursor:
             row = await cursor.fetchone()
             if not row:
                 raise HTTPException(status_code=404, detail="文章不存在")
 
-        await db.execute("DELETE FROM articles WHERE id = ?", (article_id,))
+        await db.execute(
+            "DELETE FROM user_articles WHERE id = ? AND user_id = ?",
+            (article_id, user_id),
+        )
         await db.commit()
-        return {"message": "删除成功"}
+
+    audio_file = _audio_path_for(article_id)
+    if os.path.exists(audio_file):
+        try:
+            os.remove(audio_file)
+        except OSError as exc:
+            logger.warning("Failed to delete audio file %s: %s", audio_file, exc)
+
+    return {"message": "删除成功"}
 
 
 @router.get("/{article_id}/audio")
-async def get_audio(article_id: int):
+async def get_audio(article_id: int, user: dict = Depends(get_current_user)):
+    user_id = user["id"]
     async with get_db() as db:
         async with db.execute(
-            "SELECT audio_data FROM articles WHERE id = ?", (article_id,)
+            "SELECT id FROM user_articles WHERE id = ? AND user_id = ?",
+            (article_id, user_id),
         ) as cursor:
             row = await cursor.fetchone()
-            if not row or not row["audio_data"]:
+            if not row:
                 raise HTTPException(status_code=404, detail="音频不存在")
 
-            audio_bytes = row["audio_data"]
-            return StreamingResponse(
-                io.BytesIO(audio_bytes),
-                media_type="audio/wav",
-                headers={
-                    "Content-Disposition": f"inline; filename=article_{article_id}.wav",
-                    "Content-Length": str(len(audio_bytes)),
-                },
-            )
+    audio_file = _audio_path_for(article_id)
+    if not os.path.exists(audio_file):
+        raise HTTPException(status_code=404, detail="音频不存在")
+
+    return FileResponse(
+        audio_file,
+        media_type="audio/wav",
+        filename=f"article_{article_id}.wav",
+        headers={"Content-Disposition": f"inline; filename=article_{article_id}.wav"},
+    )

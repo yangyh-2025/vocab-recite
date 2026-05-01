@@ -1,63 +1,485 @@
+"""SQLite schema + lightweight migration runner.
+
+Layer 0 of the 文章背词 rebuild:
+- Adds the 13 new tables required by the user/membership system.
+- Keeps the existing ``words`` / ``articles`` tables so the current public API
+  remains functional until Layer 2 replaces those routers.
+- Migrates ``settings`` rows from ``llm_*`` / ``tts_*`` to ``admin.*`` so the
+  admin namespace becomes canonical.
+- Bootstraps a default admin (``admin`` / ``admin123``) with
+  ``must_change_password = 1``.
+"""
+
+from __future__ import annotations
+
 import os
 import aiosqlite
 from contextlib import asynccontextmanager
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB_PATH = os.path.join(BASE_DIR, "data", "vocab.db")
+AUDIO_DIR = os.path.join(BASE_DIR, "data", "audio")
+AVATAR_DIR = os.path.join(BASE_DIR, "data", "avatars")
+
+CURRENT_SCHEMA_VERSION = 3
 
 
-async def init_db():
+async def init_db() -> None:
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+    os.makedirs(AUDIO_DIR, exist_ok=True)
+    os.makedirs(AVATAR_DIR, exist_ok=True)
+
     async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS words (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                word TEXT NOT NULL UNIQUE,
-                gen_count INTEGER DEFAULT 0,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        db.row_factory = aiosqlite.Row
+        await db.execute("PRAGMA foreign_keys = ON")
+
+        await db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS schema_version (
+                version INTEGER PRIMARY KEY
             )
-        """)
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS articles (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT,
-                content TEXT NOT NULL,
-                translation TEXT,
-                word_ids TEXT,
-                word_level TEXT,
-                genre TEXT,
-                theme TEXT,
-                word_count INTEGER,
-                tts_prompt TEXT,
-                tts_voice TEXT,
-                audio_data BLOB,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            )
-        """)
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS lookup_cache (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                phrase TEXT NOT NULL UNIQUE,
-                result TEXT NOT NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-        # Add audio_data column if not exists (migration)
-        try:
-            await db.execute("ALTER TABLE lookup_cache ADD COLUMN audio_data BLOB")
-        except Exception:
-            pass
+            """
+        )
+        async with db.execute("SELECT MAX(version) AS v FROM schema_version") as cur:
+            row = await cur.fetchone()
+            current_version = row["v"] if row and row["v"] is not None else 0
+
+        # Always ensure base tables exist (legacy + new) — these are idempotent.
+        await _create_legacy_tables(db)
+        await _create_v1_tables(db)
+
+        if current_version < 1:
+            await _migrate_settings_namespace(db)
+            await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (1,))
+
+        if current_version < 2:
+            await _bootstrap_admin_and_defaults(db)
+            await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (2,))
+
+        if current_version < 3:
+            await _migrate_v3_user_fields(db)
+            await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (3,))
+
         await db.commit()
+
+
+# ---------------------------------------------------------------------------
+# Schema helpers
+# ---------------------------------------------------------------------------
+
+async def _create_legacy_tables(db: aiosqlite.Connection) -> None:
+    """Tables that already existed before the rebuild — keep idempotent.
+
+    We intentionally retain ``words`` and ``articles`` so the current
+    routers keep working until Layer 2 swaps them for the user-scoped
+    versions.  ``lookup_cache`` and ``settings`` are also reused as-is.
+    """
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS words (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            word TEXT NOT NULL UNIQUE,
+            gen_count INTEGER DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS articles (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT,
+            content TEXT NOT NULL,
+            translation TEXT,
+            word_ids TEXT,
+            word_level TEXT,
+            genre TEXT,
+            theme TEXT,
+            word_count INTEGER,
+            tts_prompt TEXT,
+            tts_voice TEXT,
+            audio_data BLOB,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )
+        """
+    )
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS lookup_cache (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            phrase TEXT NOT NULL UNIQUE,
+            result TEXT NOT NULL,
+            audio_data BLOB,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    # Backfill audio_data column if a pre-rebuild DB lacked it.
+    try:
+        await db.execute("ALTER TABLE lookup_cache ADD COLUMN audio_data BLOB")
+    except Exception:
+        pass
+
+
+async def _create_v1_tables(db: aiosqlite.Connection) -> None:
+    # 1. users
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL UNIQUE,
+            email TEXT NOT NULL UNIQUE,
+            phone TEXT,
+            password_hash TEXT NOT NULL,
+            avatar TEXT DEFAULT '🐱',
+            school TEXT,
+            grade TEXT,
+            learning_level TEXT,
+            member_until TIMESTAMP,
+            token_version INTEGER DEFAULT 0,
+            must_change_password INTEGER DEFAULT 0,
+            has_used_trial INTEGER DEFAULT 0,
+            has_easter_egg_used INTEGER DEFAULT 0,
+            lookup_count INTEGER DEFAULT 0,
+            generation_count INTEGER DEFAULT 0,
+            deleted_at TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_users_username ON users(username)")
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)")
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone)")
+
+    # 2. verification_codes
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS verification_codes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            identifier TEXT NOT NULL,
+            code TEXT NOT NULL,
+            purpose TEXT NOT NULL,
+            expires_at TIMESTAMP NOT NULL,
+            used INTEGER DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_verif_lookup ON verification_codes(identifier, purpose, used)"
+    )
+
+    # 3. email_send_log
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS email_send_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ip TEXT,
+            identifier TEXT,
+            sent_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_email_log_ip ON email_send_log(ip, sent_at)")
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_email_log_identifier ON email_send_log(identifier, sent_at)"
+    )
+
+    # 4. captcha_sessions
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS captcha_sessions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL UNIQUE,
+            code TEXT NOT NULL,
+            ip TEXT,
+            expires_at TIMESTAMP NOT NULL,
+            used INTEGER DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_captcha_ip ON captcha_sessions(ip, created_at)")
+
+    # 5. admin_users
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS admin_users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            must_change_password INTEGER DEFAULT 1,
+            token_version INTEGER DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+
+    # 6. activation_codes
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS activation_codes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            code TEXT NOT NULL UNIQUE,
+            type TEXT NOT NULL CHECK(type IN ('reusable', 'onetime')),
+            days INTEGER NOT NULL,
+            max_uses INTEGER,
+            current_uses INTEGER DEFAULT 0,
+            active INTEGER DEFAULT 1,
+            batch_id TEXT,
+            description TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            created_by TEXT
+        )
+        """
+    )
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_codes_batch ON activation_codes(batch_id)")
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_codes_active ON activation_codes(active)")
+
+    # 7. code_redemptions
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS code_redemptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            code_id INTEGER NOT NULL REFERENCES activation_codes(id),
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            redeemed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (code_id, user_id)
+        )
+        """
+    )
+
+    # 8. user_task_completions
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_task_completions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            task_slug TEXT NOT NULL,
+            days_granted INTEGER NOT NULL,
+            completed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (user_id, task_slug)
+        )
+        """
+    )
+
+    # 9. user_checkins
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_checkins (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            checkin_date TEXT NOT NULL,
+            streak_day INTEGER NOT NULL,
+            days_granted INTEGER DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (user_id, checkin_date)
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_checkin_user ON user_checkins(user_id, checkin_date)"
+    )
+
+    # 10. membership_grants
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS membership_grants (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            days INTEGER NOT NULL,
+            source TEXT NOT NULL,
+            ref_id TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_grants_user ON membership_grants(user_id)")
+
+    # 11. user_words
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_words (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            word TEXT NOT NULL,
+            gen_count INTEGER DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (user_id, word)
+        )
+        """
+    )
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_user_words_user ON user_words(user_id)")
+
+    # 12. user_articles
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_articles (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            title TEXT,
+            content TEXT NOT NULL,
+            translation TEXT,
+            word_ids TEXT,
+            word_level TEXT,
+            genre TEXT,
+            theme TEXT,
+            word_count INTEGER,
+            tts_prompt TEXT,
+            tts_voice TEXT,
+            audio_path TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_user_articles_user ON user_articles(user_id, created_at DESC)"
+    )
+
+    # 13. guest_lookup_log — IP-scoped lookup limit
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS guest_lookup_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ip TEXT NOT NULL,
+            lookup_date TEXT NOT NULL,
+            count INTEGER DEFAULT 1,
+            UNIQUE (ip, lookup_date)
+        )
+        """
+    )
+
+    # 14. user_actions — generic action audit (lookups, generations, …)
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_actions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            action TEXT NOT NULL,
+            ref TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_user_actions ON user_actions(user_id, action, created_at)"
+    )
+
+
+async def _migrate_v3_user_fields(db: aiosqlite.Connection) -> None:
+    """Add target_level column and migrate learning_level semantics.
+
+    learning_level used to store English study levels (e.g. 四级, 雅思).
+    It now stores education stage (小学/初中/高中/本科/研究生).
+    Incompatible old values are cleared; a new target_level column
+    stores the English study goal.
+    """
+    try:
+        await db.execute("ALTER TABLE users ADD COLUMN target_level TEXT")
+    except Exception:
+        pass  # Column may already exist
+
+    # Clean up learning_level values that are not valid education stages.
+    valid_stages = {"小学", "初中", "高中", "本科", "研究生"}
+    async with db.execute("SELECT id, learning_level FROM users WHERE learning_level IS NOT NULL") as cur:
+        rows = await cur.fetchall()
+    for row in rows:
+        val = (row["learning_level"] or "").strip()
+        if val and val not in valid_stages:
+            await db.execute(
+                "UPDATE users SET learning_level = NULL WHERE id = ?",
+                (row["id"],),
+            )
+    await db.commit()
+
+
+async def _migrate_settings_namespace(db: aiosqlite.Connection) -> None:
+    """Move legacy ``llm_*`` / ``tts_*`` keys under the ``admin.`` namespace.
+
+    Idempotent: rows already prefixed with ``admin.`` are skipped, and we only
+    move rows when no admin-prefixed twin already exists.
+    """
+    async with db.execute(
+        """
+        SELECT key, value FROM settings
+        WHERE (key LIKE 'llm_%' OR key LIKE 'tts_%')
+          AND key NOT LIKE 'admin.%'
+        """
+    ) as cur:
+        legacy = await cur.fetchall()
+
+    for row in legacy:
+        new_key = f"admin.{row['key']}"
+        await db.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
+            (new_key, row["value"]),
+        )
+        # Once safely copied, drop the legacy key so future writes go through
+        # the canonical admin namespace only.
+        await db.execute("DELETE FROM settings WHERE key = ?", (row["key"],))
+
+
+async def _bootstrap_admin_and_defaults(db: aiosqlite.Connection) -> None:
+    """Seed the default admin and admin.* configuration entries."""
+    # Lazy import to avoid circular dependency: services.auth uses passlib.
+    from services.auth import hash_password
+
+    admin_username = os.environ.get("DEFAULT_ADMIN_USERNAME", "admin")
+    admin_password = os.environ.get("DEFAULT_ADMIN_PASSWORD", "admin123")
+    hashed = hash_password(admin_password)
+    await db.execute(
+        """
+        INSERT OR IGNORE INTO admin_users (username, password_hash, must_change_password)
+        VALUES (?, ?, 1)
+        """,
+        (admin_username, hashed),
+    )
+
+    defaults = {
+        # LLM / TTS
+        "admin.llm_api_key": "",
+        "admin.llm_base_url": "",
+        "admin.llm_model": "",
+        "admin.tts_api_key": "",
+        "admin.tts_base_url": "",
+        "admin.tts_model": "",
+        "admin.tts_voice": "Chloe",
+        # SMTP / email
+        "admin.smtp_host": "",
+        "admin.smtp_port": "465",
+        "admin.smtp_user": "",
+        "admin.smtp_password_enc": "",
+        "admin.smtp_from": "",
+        "admin.smtp_from_name": "文章背词",
+        "admin.smtp_use_tls": "1",
+        # Captcha switch (1 = required, 0 = disabled)
+        "admin.captcha_enabled": "1",
+        # PRO plan display only — no payment plumbing
+        "admin.plan_monthly_price": "9.9",
+        "admin.plan_yearly_price": "59.9",
+        "admin.plan_lifetime_price": "99.9",
+        # Site-wide
+        "admin.site_name": "文章背词",
+        "admin.guest_lookup_daily_limit": "30",
+    }
+    for key, value in defaults.items():
+        await db.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
+            (key, value),
+        )
 
 
 @asynccontextmanager
 async def get_db():
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
+        await db.execute("PRAGMA foreign_keys = ON")
         yield db

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Modal, Form, Select, Button, message, Alert } from 'antd'
 import { articleApi } from '../services/api'
 
@@ -21,6 +22,7 @@ function computeWordRange(n: number): [number, number] {
 export default function ArticleConfigModal({ open, selectedWords, onClose, onSuccess }: Props) {
   const [form] = Form.useForm()
   const [loading, setLoading] = useState(false)
+  const navigate = useNavigate()
 
   const wordCountInfo = useMemo(() => {
     const n = selectedWords.length
@@ -50,8 +52,25 @@ export default function ArticleConfigModal({ open, selectedWords, onClose, onSuc
       form.resetFields()
       onClose()
       onSuccess(res.data.id)
-    } catch {
-      message.error('文章生成失败，请检查模型配置')
+    } catch (err: unknown) {
+      const status =
+        typeof err === 'object' && err !== null && 'response' in err
+          ? (err as { response?: { status?: number } }).response?.status
+          : undefined
+      if (status === 403) {
+        onClose()
+        Modal.confirm({
+          title: '需要会员',
+          content:
+            '生成文章功能仅会员可用。当前可前往会员中心领取奖励或开通会员。',
+          okText: '前往会员中心',
+          cancelText: '取消',
+          onOk: () => navigate('/membership'),
+        })
+      } else {
+        console.error('article generate failed', err)
+        message.error('文章生成失败，请检查模型配置')
+      }
     } finally {
       setLoading(false)
     }
@@ -59,7 +78,7 @@ export default function ArticleConfigModal({ open, selectedWords, onClose, onSuc
 
   return (
     <Modal
-      title="生成文章"
+      title={<span className="text-lg font-semibold">生成文章</span>}
       open={open}
       onCancel={onClose}
       footer={null}
@@ -71,14 +90,14 @@ export default function ArticleConfigModal({ open, selectedWords, onClose, onSuc
           description="请减少选中的单词数量后再试。"
           type="warning"
           showIcon
-          style={{ marginBottom: 16 }}
+          className="mb-4 rounded-xl"
         />
       ) : (
         <Alert
           message={wordCountInfo}
           type="info"
           showIcon
-          style={{ marginBottom: 16 }}
+          className="mb-4 rounded-xl"
         />
       )}
       <Form
@@ -91,16 +110,36 @@ export default function ArticleConfigModal({ open, selectedWords, onClose, onSuc
         }}
       >
         <Form.Item label="题材" name="genre">
-          <Select options={genres.map((g) => ({ value: g, label: g }))} />
+          <Select
+            options={genres.map((g) => ({ value: g, label: g }))}
+            className="rounded-xl"
+            size="large"
+          />
         </Form.Item>
         <Form.Item label="主题" name="theme">
-          <Select options={themes.map((t) => ({ value: t, label: t }))} />
+          <Select
+            options={themes.map((t) => ({ value: t, label: t }))}
+            className="rounded-xl"
+            size="large"
+          />
         </Form.Item>
         <Form.Item label="单词水平" name="word_level">
-          <Select options={levels.map((l) => ({ value: l, label: l }))} />
+          <Select
+            options={levels.map((l) => ({ value: l, label: l }))}
+            className="rounded-xl"
+            size="large"
+          />
         </Form.Item>
         <Form.Item>
-          <Button type="primary" loading={loading} onClick={handleSubmit} block disabled={tooMany}>
+          <Button
+            type="primary"
+            loading={loading}
+            onClick={handleSubmit}
+            block
+            disabled={tooMany}
+            className="rounded-xl"
+            size="large"
+          >
             生成文章
           </Button>
         </Form.Item>
