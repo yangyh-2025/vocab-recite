@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 
 from database import get_db
-from deps import get_current_user_or_admin
+from deps import get_current_admin, get_current_user_or_admin
 from models import CachePreloadRequest
 from services.llm import lookup_word
 from services.tts import generate_tts_audio
@@ -179,3 +179,14 @@ async def batch_preload(
         yield f'data: {json.dumps({"done": True, "summary": summary})}\n\n'
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+
+@router.delete("")
+async def clear_lookup_cache(_: dict = Depends(get_current_admin)):
+    """Wipe lookup_cache + tts_audio_cache so admins can force a re-warm."""
+    async with get_db() as db:
+        await db.execute("DELETE FROM lookup_cache")
+        await db.execute("DELETE FROM tts_audio_cache")
+        await db.commit()
+    logger.info("Admin cleared lookup_cache + tts_audio_cache")
+    return {"success": True}

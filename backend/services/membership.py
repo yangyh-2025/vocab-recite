@@ -28,9 +28,9 @@ from database import get_db
 logger = logging.getLogger(__name__)
 
 
-GrantSource = Literal["trial", "task", "checkin", "code", "easter_egg", "admin", "rebind"]
+GrantSource = Literal["trial", "task", "checkin", "code", "easter_egg", "admin", "rebind", "referral"]
 
-_VALID_SOURCES = {"trial", "task", "checkin", "code", "easter_egg", "admin", "rebind"}
+_VALID_SOURCES = {"trial", "task", "checkin", "code", "easter_egg", "admin", "rebind", "referral"}
 _DT_FORMAT = "%Y-%m-%d %H:%M:%S"
 _TRIAL_DAYS = 7
 _EASTER_EGG_SCHOOL = "国际关系学院"

@@ -7,8 +7,8 @@ import {
   Progress,
   message,
   Typography,
-  Space,
   Skeleton,
+  List,
 } from 'antd'
 import {
   CrownOutlined,
@@ -16,11 +16,13 @@ import {
   CalendarOutlined,
   CheckCircleFilled,
   FireOutlined,
+  CopyOutlined,
+  TeamOutlined,
 } from '@ant-design/icons'
 import { api } from '../lib/api'
 import { useAuth } from '../contexts/AuthContext'
 
-const { Title, Text } = Typography
+const { Text } = Typography
 
 interface MembershipStatus {
   is_member: boolean
@@ -68,12 +70,21 @@ interface PlansResponse {
   lifetime_price: number
 }
 
+interface ReferralInfo {
+  invite_code: string
+  reward_days: number
+  referral_count: number
+  total_days_granted: number
+  referrals: { username: string; created_at: string }[]
+}
+
 export default function Membership() {
   const auth = useAuth()
   const [status, setStatus] = useState<MembershipStatus | null>(null)
   const [tasks, setTasks] = useState<TasksResponse | null>(null)
   const [checkin, setCheckin] = useState<CheckinStatus | null>(null)
   const [plans, setPlans] = useState<PlansResponse | null>(null)
+  const [referral, setReferral] = useState<ReferralInfo | null>(null)
   const [loading, setLoading] = useState(true)
   const [redeemCode, setRedeemCode] = useState('')
   const [redeeming, setRedeeming] = useState(false)
@@ -82,16 +93,18 @@ export default function Membership() {
 
   const fetchAll = useCallback(async () => {
     try {
-      const [s, t, c, p] = await Promise.all([
+      const [s, t, c, p, r] = await Promise.all([
         api.get<MembershipStatus>('/api/membership/status'),
         api.get<TasksResponse>('/api/membership/tasks'),
         api.get<CheckinStatus>('/api/membership/checkin'),
         api.get<PlansResponse>('/api/membership/plans'),
+        api.get<ReferralInfo>('/api/referral/info'),
       ])
       setStatus(s.data)
       setTasks(t.data)
       setCheckin(c.data)
       setPlans(p.data)
+      setReferral(r.data)
     } catch (err: any) {
       message.error(err?.response?.data?.detail || err?.message || '加载失败')
     } finally {
@@ -160,6 +173,31 @@ export default function Membership() {
       setTaskLoadingSlug(null)
     }
   }
+
+  const copyToClipboard = useCallback(async (text: string, label: string) => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text)
+      } else {
+        const ta = document.createElement('textarea')
+        ta.value = text
+        ta.style.position = 'fixed'
+        ta.style.left = '-9999px'
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand('copy')
+        document.body.removeChild(ta)
+      }
+      message.success(`${label}已复制`)
+    } catch {
+      message.error('复制失败，请手动选择文本复制')
+    }
+  }, [])
+
+  const inviteLink = useMemo(() => {
+    if (!referral?.invite_code) return ''
+    return `${window.location.origin}/register?ref=${referral.invite_code}`
+  }, [referral?.invite_code])
 
   const statusBanner = useMemo(() => {
     if (!status) return null
@@ -237,6 +275,94 @@ export default function Membership() {
           </Button>
         </div>
       </Card>
+
+      {/* Invite friends */}
+      {referral && (
+        <Card
+          style={{ borderRadius: 20 }}
+          title={
+            <span className="flex items-center gap-2 text-base font-semibold">
+              <TeamOutlined /> 邀请好友
+            </span>
+          }
+        >
+          <div className="rounded-2xl bg-[rgba(255,140,66,0.08)] px-4 py-3 text-sm text-[var(--apple-text)]">
+            邀请好友注册，双方各得{' '}
+            <span className="font-semibold text-[#FF8C42]">
+              {referral.reward_days} 天 PRO 会员
+            </span>
+            （邀请的好友将不再获得 7 天试用，直接享受 14 天会员）
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="rounded-2xl border border-[var(--apple-border)] p-4">
+              <div className="text-xs text-[var(--apple-text-secondary)]">
+                我的邀请码
+              </div>
+              <div className="mt-1 flex items-center justify-between gap-2">
+                <span className="font-mono text-2xl font-bold tracking-wider text-[var(--apple-text)]">
+                  {referral.invite_code}
+                </span>
+                <Button
+                  size="small"
+                  icon={<CopyOutlined />}
+                  onClick={() => copyToClipboard(referral.invite_code, '邀请码')}
+                >
+                  复制
+                </Button>
+              </div>
+            </div>
+            <div className="rounded-2xl border border-[var(--apple-border)] p-4">
+              <div className="text-xs text-[var(--apple-text-secondary)]">
+                邀请链接
+              </div>
+              <div className="mt-1 flex items-center justify-between gap-2">
+                <span className="truncate text-sm text-[var(--apple-text-secondary)]">
+                  {inviteLink}
+                </span>
+                <Button
+                  size="small"
+                  icon={<CopyOutlined />}
+                  onClick={() => copyToClipboard(inviteLink, '邀请链接')}
+                >
+                  复制
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-4 flex items-center justify-between rounded-2xl bg-[#F9F9FB] px-4 py-3 text-sm">
+            <span className="text-[var(--apple-text-secondary)]">已邀请人数</span>
+            <span className="font-semibold text-[var(--apple-text)]">
+              {referral.referral_count} 人 · 累计获得{' '}
+              <span className="text-[var(--apple-blue)]">
+                {referral.total_days_granted}
+              </span>{' '}
+              天
+            </span>
+          </div>
+
+          {referral.referrals.length > 0 && (
+            <List
+              size="small"
+              className="mt-3"
+              dataSource={referral.referrals.slice(0, 5)}
+              renderItem={(item) => (
+                <List.Item className="!px-0">
+                  <span className="text-sm text-[var(--apple-text)]">
+                    {item.username}
+                  </span>
+                  <span className="text-xs text-[var(--apple-text-tertiary)]">
+                    {item.created_at
+                      ? new Date(item.created_at).toLocaleString()
+                      : ''}
+                  </span>
+                </List.Item>
+              )}
+            />
+          )}
+        </Card>
+      )}
 
       {/* Checkin */}
       <Card

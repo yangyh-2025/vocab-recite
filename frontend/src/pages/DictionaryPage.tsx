@@ -13,6 +13,49 @@ import { useAuth } from '../contexts/AuthContext'
 
 const { Text } = Typography
 
+const INFLECTION_LABELS: Record<string, string> = {
+  third_person: '第三人称单数',
+  past_tense: '过去式',
+  past_participle: '过去分词',
+  present_participle: '现在分词',
+  plural: '复数',
+  comparative: '比较级',
+  superlative: '最高级',
+}
+
+const ROOT_TYPE_LABELS: Record<string, string> = {
+  prefix: '前缀',
+  root: '词根',
+  suffix: '后缀',
+}
+
+interface ChipProps {
+  phrase: string
+  label?: React.ReactNode
+  onJump: (phrase: string) => void
+  variant?: 'default' | 'syn' | 'ant' | 'cognate' | 'root' | 'inflection'
+}
+
+function Chip({ phrase, label, onJump, variant = 'default' }: ChipProps) {
+  const palette: Record<NonNullable<ChipProps['variant']>, string> = {
+    default: 'bg-[#F2F2F7] hover:bg-[rgba(0,122,255,0.1)] hover:text-[var(--apple-blue)]',
+    syn: 'bg-[rgba(52,199,89,0.1)] hover:bg-[rgba(52,199,89,0.2)] text-[var(--apple-green)]',
+    ant: 'bg-[rgba(255,59,48,0.08)] hover:bg-[rgba(255,59,48,0.18)] text-[var(--apple-red)]',
+    cognate: 'bg-[rgba(0,122,255,0.08)] hover:bg-[rgba(0,122,255,0.18)] text-[var(--apple-blue)]',
+    root: 'bg-[rgba(175,82,222,0.08)] hover:bg-[rgba(175,82,222,0.18)] text-[#AF52DE]',
+    inflection: 'bg-[#F2F2F7] hover:bg-[rgba(0,122,255,0.1)] hover:text-[var(--apple-blue)]',
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => onJump(phrase)}
+      className={`rounded-lg px-2.5 py-1 text-sm font-medium transition-colors ${palette[variant]}`}
+    >
+      {label ?? phrase}
+    </button>
+  )
+}
+
 export default function DictionaryPage() {
   const [query, setQuery] = useState('')
   const [lookupResult, setLookupResult] = useState<LookupResult | null>(null)
@@ -21,6 +64,7 @@ export default function DictionaryPage() {
   const [hasSearched, setHasSearched] = useState(false)
   const [isFocused, setIsFocused] = useState(false)
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const exampleAudiosRef = useRef<Map<string, HTMLAudioElement>>(new Map())
   const { user } = useAuth()
   const navigate = useNavigate()
   const isAnonymous = !user
@@ -97,14 +141,51 @@ export default function DictionaryPage() {
     })
   }, [])
 
+  const playTextAudio = useCallback((text: string) => {
+    const trimmed = text.trim()
+    if (!trimmed) return
+    const url = lookupApi.getTextAudioUrl(trimmed)
+    let audio = exampleAudiosRef.current.get(trimmed)
+    if (!audio) {
+      audio = new Audio(url)
+      exampleAudiosRef.current.set(trimmed, audio)
+    }
+    try {
+      audio.currentTime = 0
+    } catch {
+      // ignore: some streams disallow seek before metadata loads
+    }
+    audio.play().catch(() => {
+      // Ignore autoplay errors
+    })
+  }, [])
+
+  const runSearch = useCallback(
+    (phrase: string) => {
+      const trimmed = phrase.trim()
+      if (!trimmed) return
+      setQuery(trimmed)
+      setHasSearched(true)
+      doLookup(trimmed)
+      checkWordBank(trimmed)
+      playTts(trimmed)
+    },
+    [doLookup, checkWordBank, playTts],
+  )
+
   const handleSearch = useCallback(() => {
-    const phrase = query.trim()
-    if (!phrase) return
-    setHasSearched(true)
-    doLookup(phrase)
-    checkWordBank(phrase)
-    playTts(phrase)
-  }, [query, doLookup, checkWordBank, playTts])
+    runSearch(query)
+  }, [query, runSearch])
+
+  const jumpToPhrase = useCallback(
+    (phrase: string) => {
+      const trimmed = phrase.trim()
+      if (!trimmed) return
+      runSearch(trimmed)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    },
+    [runSearch],
+  )
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -168,6 +249,18 @@ export default function DictionaryPage() {
 
   const word = lookupResult?.phrase || query.trim()
   const isInBank = wordBankId !== null
+
+  const inflectionEntries = lookupResult?.inflections
+    ? Object.entries(lookupResult.inflections).filter(
+        ([, v]) => typeof v === 'string' && v.trim().length > 0,
+      )
+    : []
+  const showInflections =
+    lookupResult?.is_base_form !== false && inflectionEntries.length > 0
+  const showMorphHint =
+    lookupResult?.is_base_form === false &&
+    !!lookupResult?.base_form &&
+    !!lookupResult?.morph_relation
 
   return (
     <div className="page-fade-in mx-auto max-w-3xl md:max-w-5xl">
@@ -303,9 +396,23 @@ export default function DictionaryPage() {
                 </Space>
               </div>
 
+              {/* Morph hint: 「ran」是「run」的过去式 */}
+              {showMorphHint && (
+                <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-[rgba(0,122,255,0.06)] px-5 py-3 text-sm text-[var(--apple-text)]">
+                  <span>
+                    「{word}」是「{lookupResult.base_form}」的{lookupResult.morph_relation}：
+                  </span>
+                  <Chip
+                    phrase={lookupResult.base_form!}
+                    onJump={jumpToPhrase}
+                    variant="cognate"
+                  />
+                </div>
+              )}
+
               {/* Two-column layout on desktop */}
               <div className="grid grid-cols-1 gap-5 md:grid-cols-2 md:gap-6">
-                {/* Left Column: Definitions + Collocations */}
+                {/* Left Column: Definitions + Inflections + Collocations + Roots */}
                 <div className="space-y-5">
                   {/* Definitions */}
                   {lookupResult.definitions &&
@@ -332,6 +439,38 @@ export default function DictionaryPage() {
                       </div>
                     )}
 
+                  {/* Inflections */}
+                  {showInflections && (
+                    <div className="rounded-2xl bg-white p-5 shadow-[var(--apple-shadow-md)]">
+                      <Text
+                        strong
+                        className="mb-3 block text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]"
+                      >
+                        词形变化
+                      </Text>
+                      <div className="flex flex-wrap gap-2">
+                        {inflectionEntries.map(([key, value]) => (
+                          <Chip
+                            key={key}
+                            phrase={value as string}
+                            onJump={jumpToPhrase}
+                            variant="inflection"
+                            label={
+                              <span className="inline-flex items-center gap-1.5">
+                                <span className="text-xs text-[var(--apple-text-tertiary)]">
+                                  {INFLECTION_LABELS[key] || key}
+                                </span>
+                                <span className="font-medium text-[var(--apple-text)]">
+                                  {value}
+                                </span>
+                              </span>
+                            }
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Collocations */}
                   {lookupResult.collocations &&
                     lookupResult.collocations.length > 0 && (
@@ -344,25 +483,128 @@ export default function DictionaryPage() {
                         </Text>
                         <div className="flex flex-wrap gap-2">
                           {lookupResult.collocations.map((c, i) => (
-                            <div
+                            <Chip
                               key={i}
-                              className="flex items-center gap-1.5 rounded-lg bg-[#F2F2F7] px-2.5 py-1.5"
-                            >
-                              <span className="text-sm font-medium text-[var(--apple-text)]">
-                                {c.phrase}
-                              </span>
-                              <span className="text-sm text-[var(--apple-text-secondary)]">
-                                {c.meaning}
-                              </span>
-                            </div>
+                              phrase={c.phrase}
+                              onJump={jumpToPhrase}
+                              label={
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span className="font-medium text-[var(--apple-text)]">
+                                    {c.phrase}
+                                  </span>
+                                  <span className="text-[var(--apple-text-secondary)]">
+                                    {c.meaning}
+                                  </span>
+                                </span>
+                              }
+                            />
                           ))}
                         </div>
                       </div>
                     )}
+
+                  {/* Roots */}
+                  {lookupResult.roots && lookupResult.roots.length > 0 && (
+                    <div className="rounded-2xl bg-white p-5 shadow-[var(--apple-shadow-md)]">
+                      <Text
+                        strong
+                        className="mb-3 block text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]"
+                      >
+                        词根词缀
+                      </Text>
+                      <div className="flex flex-wrap gap-2">
+                        {lookupResult.roots.map((r, i) => (
+                          <Chip
+                            key={i}
+                            phrase={r.part}
+                            onJump={jumpToPhrase}
+                            variant="root"
+                            label={
+                              <span className="inline-flex items-center gap-1.5">
+                                <span className="font-semibold">{r.part}</span>
+                                <span className="text-xs text-[var(--apple-text-secondary)]">
+                                  {ROOT_TYPE_LABELS[r.type] || r.type} · {r.meaning}
+                                </span>
+                              </span>
+                            }
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
-                {/* Right Column: Examples + Note */}
+                {/* Right Column: Synonyms/Antonyms + Cognates + Examples + Note */}
                 <div className="space-y-5">
+                  {/* Synonyms & Antonyms */}
+                  {((lookupResult.synonyms && lookupResult.synonyms.length > 0) ||
+                    (lookupResult.antonyms && lookupResult.antonyms.length > 0)) && (
+                    <div className="rounded-2xl bg-white p-5 shadow-[var(--apple-shadow-md)]">
+                      <Text
+                        strong
+                        className="mb-3 block text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]"
+                      >
+                        近义 / 反义
+                      </Text>
+                      {lookupResult.synonyms && lookupResult.synonyms.length > 0 && (
+                        <div className="mb-3">
+                          <div className="mb-1.5 text-xs text-[var(--apple-text-secondary)]">
+                            近义词
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {lookupResult.synonyms.map((s) => (
+                              <Chip
+                                key={s}
+                                phrase={s}
+                                onJump={jumpToPhrase}
+                                variant="syn"
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {lookupResult.antonyms && lookupResult.antonyms.length > 0 && (
+                        <div>
+                          <div className="mb-1.5 text-xs text-[var(--apple-text-secondary)]">
+                            反义词
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {lookupResult.antonyms.map((a) => (
+                              <Chip
+                                key={a}
+                                phrase={a}
+                                onJump={jumpToPhrase}
+                                variant="ant"
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Cognates */}
+                  {lookupResult.cognates && lookupResult.cognates.length > 0 && (
+                    <div className="rounded-2xl bg-white p-5 shadow-[var(--apple-shadow-md)]">
+                      <Text
+                        strong
+                        className="mb-3 block text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]"
+                      >
+                        同源词
+                      </Text>
+                      <div className="flex flex-wrap gap-2">
+                        {lookupResult.cognates.map((c) => (
+                          <Chip
+                            key={c}
+                            phrase={c}
+                            onJump={jumpToPhrase}
+                            variant="cognate"
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Examples */}
                   {lookupResult.examples &&
                     lookupResult.examples.length > 0 && (
@@ -377,9 +619,17 @@ export default function DictionaryPage() {
                           {lookupResult.examples.map((ex, i) => (
                             <div
                               key={i}
-                              className="rounded-xl border-l-[3px] border-[var(--apple-blue)] bg-[#F9F9FB] px-4 py-3"
+                              className="group relative rounded-xl border-l-[3px] border-[var(--apple-blue)] bg-[#F9F9FB] px-4 py-3"
                             >
-                              <Text className="block text-sm leading-relaxed text-[var(--apple-text)]">
+                              <button
+                                type="button"
+                                onClick={() => playTextAudio(ex.en)}
+                                className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full text-[var(--apple-text-secondary)] hover:bg-white hover:text-[var(--apple-blue)]"
+                                title="播放例句"
+                              >
+                                <SoundOutlined />
+                              </button>
+                              <Text className="block pr-8 text-sm leading-relaxed text-[var(--apple-text)]">
                                 {ex.en}
                               </Text>
                               <Text className="mt-1 block text-sm leading-relaxed text-[var(--apple-text-secondary)]">

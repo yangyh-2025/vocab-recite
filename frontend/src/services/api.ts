@@ -48,6 +48,8 @@ export const lookupApi = {
   lookup: (phrase: string) => api.post('/lookup', { phrase }),
   getAudioUrl: (phrase: string) =>
     `/api/lookup/tts?phrase=${encodeURIComponent(phrase)}`,
+  getTextAudioUrl: (text: string) =>
+    `/api/lookup/tts/text?text=${encodeURIComponent(text)}`,
 }
 
 export const settingsApi = {
@@ -66,6 +68,61 @@ export const cacheApi = {
       signal,
     })
   },
+  clear: () => api.delete('/cache'),
+}
+
+export const referralApi = {
+  getInfo: () => api.get('/referral/info'),
+}
+
+export const studyApi = {
+  listBooks: () => api.get('/study/books'),
+  getPlan: () => api.get('/study/plan'),
+  createPlan: (data: { book_id: number; total_days: number; words_per_day: number }) =>
+    api.post('/study/plan', data),
+  abandonPlan: () => api.delete('/study/plan'),
+  getQueue: () => api.get('/study/queue'),
+  submitReview: (data: {
+    card_id: number
+    rating: 0 | 1 | 2
+    duration_seconds?: number
+  }) => api.post('/study/review', data),
+  deleteCard: (cardId: number) => api.delete(`/study/cards/${cardId}`),
+  getProgress: () => api.get('/study/progress'),
+}
+
+export const adminWordBookApi = {
+  list: () => api.get('/admin/word-books'),
+  create: (data: {
+    name: string
+    description?: string
+    cover_emoji?: string
+    sort_order?: number
+  }) => api.post('/admin/word-books', data),
+  update: (
+    id: number,
+    data: Partial<{
+      name: string
+      description: string
+      cover_emoji: string
+      sort_order: number
+      is_active: boolean
+    }>,
+  ) => api.patch(`/admin/word-books/${id}`, data),
+  delete: (id: number) => api.delete(`/admin/word-books/${id}`),
+  listEntries: (bookId: number) => api.get(`/admin/word-books/${bookId}/entries`),
+  addEntries: (bookId: number, words: string[]) =>
+    api.post(`/admin/word-books/${bookId}/entries`, { words }),
+  importExcel: (bookId: number, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return api.post(`/admin/word-books/${bookId}/import-excel`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+  },
+  deleteEntry: (bookId: number, entryId: number) =>
+    api.delete(`/admin/word-books/${bookId}/entries/${entryId}`),
+  preheatUrl: (bookId: number) => `/api/admin/word-books/${bookId}/preheat`,
 }
 
 export default api

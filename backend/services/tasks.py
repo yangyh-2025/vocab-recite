@@ -56,9 +56,27 @@ TASK_DEFS = [
         "description": "在个人资料中填写手机号。",
         "days": 1,
     },
+    {
+        "slug": "first_study_session",
+        "title": "完成首次背单词",
+        "description": "在「背单词」页面学完任意一组单词。",
+        "days": 1,
+    },
+    {
+        "slug": "study_streak_3",
+        "title": "连续学习 3 天",
+        "description": "连续 3 天每天打开「背单词」并完成至少一次学习。",
+        "days": 2,
+    },
+    {
+        "slug": "master_50_words",
+        "title": "掌握 50 个单词",
+        "description": "在「背单词」中累计掌握 50 个单词（间隔 ≥ 21 天）。",
+        "days": 2,
+    },
 ]
 
-CAP_DAYS = 7
+CAP_DAYS = 10
 
 _TASKS_BY_SLUG = {t["slug"]: t for t in TASK_DEFS}
 
@@ -181,6 +199,51 @@ async def check_task_condition(user_id: int, slug: str) -> bool:
                 return False
             phone = row["phone"]
             return phone is not None and len(str(phone).strip()) > 0
+
+        if slug == "first_study_session":
+            async with db.execute(
+                "SELECT COUNT(*) AS c FROM user_study_sessions WHERE user_id = ?",
+                (user_id,),
+            ) as cur:
+                row = await cur.fetchone()
+            return bool(row) and int(row["c"] or 0) >= 1
+
+        if slug == "study_streak_3":
+            async with db.execute(
+                """
+                SELECT session_date FROM user_study_sessions
+                WHERE user_id = ?
+                ORDER BY session_date DESC
+                LIMIT 30
+                """,
+                (user_id,),
+            ) as cur:
+                dates = [r["session_date"] for r in await cur.fetchall()]
+            if len(dates) < 3:
+                return False
+            from datetime import date as _date, timedelta as _td
+            try:
+                parsed = [_date.fromisoformat(d) for d in dates]
+            except ValueError:
+                return False
+            # Look for any 3 consecutive days in the recent history.
+            parsed_set = set(parsed)
+            for d in parsed:
+                if (d - _td(days=1)) in parsed_set and (d - _td(days=2)) in parsed_set:
+                    return True
+            return False
+
+        if slug == "master_50_words":
+            async with db.execute(
+                """
+                SELECT COUNT(DISTINCT word) AS c
+                FROM user_study_cards
+                WHERE user_id = ? AND status = 3
+                """,
+                (user_id,),
+            ) as cur:
+                row = await cur.fetchone()
+            return bool(row) and int(row["c"] or 0) >= 50
 
     # Unreachable: every known slug handled above.
     raise ValueError(f"未实现任务条件: {slug}")

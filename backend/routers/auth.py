@@ -37,6 +37,7 @@ from models import (
     UserSelf,
 )
 from services import captcha_service, email_service, verification
+from services import referral as referral_service
 from services.auth import create_access_token, hash_password, verify_password
 from services.membership import apply_easter_egg, get_membership_status, start_trial
 from services.validators import (
@@ -297,10 +298,28 @@ async def register(payload: RegisterRequest, request: Request) -> TokenResponse:
             await apply_easter_egg(user_id, payload.school)
         except Exception as exc:
             logger.warning("apply_easter_egg failed user=%s: %s", user_id, exc)
-    try:
-        await start_trial(user_id)
-    except Exception as exc:
-        logger.warning("start_trial failed user=%s: %s", user_id, exc)
+
+    # Invite-code path: skip the 7-day trial and grant 14 days to both sides.
+    applied_referral = False
+    if payload.invite_code:
+        try:
+            await referral_service.apply_invite_code(
+                user_id, payload.invite_code.strip().upper()
+            )
+            applied_referral = True
+        except ValueError as exc:
+            logger.warning(
+                "apply_invite_code failed user=%s code=%s: %s",
+                user_id, payload.invite_code, exc,
+            )
+        except Exception as exc:
+            logger.warning("apply_invite_code unexpected error user=%s: %s", user_id, exc)
+
+    if not applied_referral:
+        try:
+            await start_trial(user_id)
+        except Exception as exc:
+            logger.warning("start_trial failed user=%s: %s", user_id, exc)
 
     user_row = await _load_user(user_id)
     if not user_row:

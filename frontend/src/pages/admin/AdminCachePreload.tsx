@@ -3,6 +3,7 @@ import {
   Card,
   Button,
   message,
+  Modal,
   Typography,
   Progress,
   Space,
@@ -13,6 +14,7 @@ import {
   DownloadOutlined,
   PlayCircleOutlined,
   CloseCircleOutlined,
+  DeleteOutlined,
 } from '@ant-design/icons'
 import { api } from '../../lib/api'
 
@@ -24,6 +26,7 @@ export default function AdminCachePreload() {
   const [cacheLoading, setCacheLoading] = useState(false)
   const [cacheProgress, setCacheProgress] = useState({ total: 0, skipped: 0, cached: 0, failed: 0 })
   const [failedWords, setFailedWords] = useState<string[]>([])
+  const [clearing, setClearing] = useState(false)
   const abortControllerRef = useRef<AbortController | null>(null)
 
   const handleImportFromWords = useCallback(async () => {
@@ -130,6 +133,29 @@ export default function AdminCachePreload() {
     }
   }, [])
 
+  const handleClearCache = useCallback(() => {
+    Modal.confirm({
+      title: '清空所有查词缓存？',
+      content:
+        '将一并清除文本缓存与音频缓存。用户下次查词将重新调用模型，请确认操作。',
+      okText: '清空',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: async () => {
+        setClearing(true)
+        try {
+          await api.delete('/api/cache')
+          message.success('查词缓存已清空')
+        } catch (err) {
+          console.error('clear cache failed', err)
+          message.error('清空缓存失败')
+        } finally {
+          setClearing(false)
+        }
+      },
+    })
+  }, [])
+
   const progressPercent =
     cacheProgress.total > 0
       ? Math.round(
@@ -205,6 +231,17 @@ export default function AdminCachePreload() {
               开始预热缓存
             </Button>
           )}
+          <Button
+            danger
+            icon={<DeleteOutlined />}
+            onClick={handleClearCache}
+            disabled={cacheLoading}
+            loading={clearing}
+            className="rounded-xl"
+            size="large"
+          >
+            清空所有缓存
+          </Button>
         </Space>
 
         {cacheProgress.total > 0 && (

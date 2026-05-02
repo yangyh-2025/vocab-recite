@@ -223,3 +223,76 @@ async def lookup_tts(
             "Content-Length": str(len(audio_bytes)),
         },
     )
+
+
+_TTS_TEXT_MAX_LEN = 400
+
+
+@router.get("/tts/text")
+async def lookup_tts_text(
+    request: Request,
+    text: str = Query(..., min_length=1, max_length=_TTS_TEXT_MAX_LEN),
+    user: Optional[dict] = Depends(get_optional_user),
+):
+    """Generic TTS for arbitrary text (example sentences, base forms, etc.).
+
+    Cached in ``tts_audio_cache`` keyed by lowercased + trimmed text so cache
+    hits across users. Quota is shared with /api/lookup so guests can't use
+    this to bypass the daily limit.
+    """
+    key = text.strip().lower()
+    if not key:
+        raise HTTPException(status_code=400, detail="文本不能为空")
+    if len(key) > _TTS_TEXT_MAX_LEN:
+        raise HTTPException(status_code=400, detail="文本过长")
+
+    user_id = await _enforce_quota(request, user)
+
+    async with get_db() as db:
+        async with db.execute(
+            "SELECT audio_data FROM tts_audio_cache WHERE text = ?",
+            (key,),
+        ) as cursor:
+            row = await cursor.fetchone()
+            if row and row["audio_data"]:
+                logger.info(f"TTS text cache hit (len={len(key)})")
+                audio_bytes = row["audio_data"]
+                if user_id is not None:
+                    await _bump_user_lookup_count(user_id)
+                return StreamingResponse(
+                    io.BytesIO(audio_bytes),
+                    media_type="audio/wav",
+                    headers={
+                        "Content-Disposition": "inline; filename=tts.wav",
+                        "Content-Length": str(len(audio_bytes)),
+                    },
+                )
+
+    try:
+        audio_bytes = await generate_tts_audio(text)
+    except Exception as e:
+        logger.error(f"TTS文本生成失败: {e}")
+        logger.error(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=f"TTS生成失败: {str(e)}")
+
+    try:
+        async with get_db() as db:
+            await db.execute(
+                "INSERT OR REPLACE INTO tts_audio_cache (text, audio_data) VALUES (?, ?)",
+                (key, audio_bytes),
+            )
+            await db.commit()
+    except Exception as e:
+        logger.error(f"TTS文本缓存保存失败: {e}")
+
+    if user_id is not None:
+        await _bump_user_lookup_count(user_id)
+
+    return StreamingResponse(
+        io.BytesIO(audio_bytes),
+        media_type="audio/wav",
+        headers={
+            "Content-Disposition": "inline; filename=tts.wav",
+            "Content-Length": str(len(audio_bytes)),
+        },
+    )

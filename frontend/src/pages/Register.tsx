@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Card,
   Form,
@@ -11,7 +11,7 @@ import {
   Typography,
   Modal,
 } from 'antd'
-import { ReloadOutlined } from '@ant-design/icons'
+import { GiftOutlined, ReloadOutlined } from '@ant-design/icons'
 import { api, CaptchaResponse, TokenResponse } from '../lib/api'
 import { useAuth } from '../contexts/AuthContext'
 
@@ -23,12 +23,14 @@ interface RegisterFormValues {
   password: string
   captcha_code: string
   code: string
+  invite_code?: string
   agree_terms: boolean
 }
 
 export default function Register() {
   const navigate = useNavigate()
   const auth = useAuth()
+  const [searchParams] = useSearchParams()
   const [form] = Form.useForm<RegisterFormValues>()
   const [submitting, setSubmitting] = useState(false)
   const [captcha, setCaptcha] = useState<CaptchaResponse | null>(null)
@@ -36,6 +38,19 @@ export default function Register() {
   const [sending, setSending] = useState(false)
   const [countdown, setCountdown] = useState(0)
   const [termsOpen, setTermsOpen] = useState<null | 'terms' | 'privacy'>(null)
+  const [hasInviteCode, setHasInviteCode] = useState(false)
+
+  const refFromUrl = useMemo(() => {
+    const raw = searchParams.get('ref')
+    return raw ? raw.trim().toUpperCase() : ''
+  }, [searchParams])
+
+  useEffect(() => {
+    if (refFromUrl) {
+      form.setFieldValue('invite_code', refFromUrl)
+      setHasInviteCode(true)
+    }
+  }, [refFromUrl, form])
 
   const loadCaptcha = async () => {
     setCaptchaLoading(true)
@@ -96,7 +111,8 @@ export default function Register() {
     if (!captcha) return
     setSubmitting(true)
     try {
-      const payload = {
+      const inviteCode = values.invite_code?.trim().toUpperCase()
+      const payload: Record<string, unknown> = {
         email: values.email.trim(),
         phone: values.phone.trim(),
         password: values.password,
@@ -105,9 +121,16 @@ export default function Register() {
         captcha_code: values.captcha_code.trim(),
         agree_terms: values.agree_terms,
       }
+      if (inviteCode) {
+        payload.invite_code = inviteCode
+      }
       const res = await api.post<TokenResponse>('/api/auth/register', payload)
       auth.login(res.data.access_token, res.data.user)
-      message.success('注册成功！赠送 7 天会员体验')
+      message.success(
+        inviteCode
+          ? '注册成功！您与邀请人各得 14 天 PRO 会员'
+          : '注册成功！赠送 7 天会员体验',
+      )
       navigate('/', { replace: true })
     } catch (err: any) {
       const detail = err?.response?.data?.detail || err?.message || '注册失败'
@@ -126,9 +149,25 @@ export default function Register() {
             创建账号
           </Title>
           <p className="mt-2 text-sm text-[var(--apple-text-secondary)]">
-            注册即赠送 7 天 PRO 会员体验
+            {hasInviteCode
+              ? '使用邀请码注册，您与邀请人各得 14 天 PRO 会员'
+              : '注册即赠送 7 天 PRO 会员体验'}
           </p>
         </div>
+
+        {hasInviteCode && (
+          <div
+            className="mb-4 flex items-start gap-3 rounded-2xl px-4 py-3 text-white"
+            style={{ background: 'linear-gradient(135deg, #FFB347 0%, #FF8C42 100%)' }}
+          >
+            <GiftOutlined style={{ fontSize: 20, marginTop: 2 }} />
+            <div className="text-sm leading-relaxed">
+              检测到邀请码，注册后您与邀请人将各得{' '}
+              <span className="font-semibold">14 天 PRO 会员</span>
+              （替代 7 天试用）
+            </div>
+          </div>
+        )}
 
         <Card style={{ borderRadius: 20 }} bodyStyle={{ padding: 28 }}>
           <Form<RegisterFormValues>
@@ -223,6 +262,31 @@ export default function Register() {
                   {countdown > 0 ? `${countdown}s 后重发` : '获取验证码'}
                 </Button>
               </div>
+            </Form.Item>
+
+            <Form.Item
+              label={
+                <span>
+                  邀请码{' '}
+                  <span className="text-xs text-[var(--apple-text-secondary)]">
+                    （可选，使用邀请码可获得 14 天会员）
+                  </span>
+                </span>
+              }
+              name="invite_code"
+              rules={[
+                {
+                  pattern: /^[A-Za-z0-9]{4,16}$/,
+                  message: '邀请码为 4-16 位字母或数字',
+                },
+              ]}
+              normalize={(v) => (typeof v === 'string' ? v.trim().toUpperCase() : v)}
+            >
+              <Input
+                placeholder="可选 · 邀请码"
+                maxLength={16}
+                onChange={(e) => setHasInviteCode(Boolean(e.target.value.trim()))}
+              />
             </Form.Item>
 
             <Form.Item

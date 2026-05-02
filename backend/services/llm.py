@@ -218,19 +218,43 @@ async def lookup_word(phrase: str) -> str:
 
 CRITICAL RULES:
 1. You MUST respond with a single valid JSON object. No markdown, no extra text before or after the JSON.
-2. All explanations (meanings, notes) MUST be in Chinese.
-3. Example sentences should be in English with Chinese translations.
-4. If the input is a phrase or idiom, treat it as a whole and explain its meaning as a phrase.
-5. Be accurate and natural. Do not invent meanings.
+2. All explanations (meanings, notes) MUST be in Chinese. Example sentences are English with Chinese translations.
+3. If the input is a phrase or idiom, treat it as a whole and explain its meaning as a phrase. Set is_base_form=true and leave inflections empty for phrases.
+4. Be accurate and natural. Do not invent meanings.
+5. Return ONLY the JSON. No code fences. No prose.
+6. If the input is NOT a base form (verb past tense / past participle / third-person singular / present participle, noun plural, adjective/adverb comparative or superlative), set is_base_form=false, fill base_form with the lemma, and set morph_relation to one of: "过去式" / "过去分词" / "第三人称单数" / "现在分词" / "复数" / "比较级" / "最高级". Otherwise set is_base_form=true, base_form="" and morph_relation="".
+7. inflections is filled ONLY when the entry IS a base form and the part of speech permits. Verbs: third_person / past_tense / past_participle / present_participle. Nouns: plural. Adjectives/adverbs: comparative / superlative. Use empty strings for fields that do not apply. When is_base_form=false, return inflections as an empty object {}.
+8. synonyms / antonyms / cognates each contain at most 6 single-word English entries. Empty array if none. Cognates means words sharing the same root (e.g., for "run": runner, runaway, outrun).
+9. roots: 1-3 morphemes that compose the word, each with type one of "root" / "prefix" / "suffix". Use empty array if not applicable (e.g., simple monosyllabic words).
+10. collocations: provide 4-8 common English collocations with Chinese gloss. Empty array if truly none.
+11. examples: 2-3 example sentences in English with Chinese translations.
 
 Required JSON structure:
 {
   "phrase": "original word or phrase",
   "phonetic": "phonetic symbol",
+  "is_base_form": true,
+  "base_form": "",
+  "morph_relation": "",
   "definitions": [
     {"pos": "n.", "meaning": "中文释义"},
     {"pos": "v.", "meaning": "中文释义"}
   ],
+  "inflections": {
+    "third_person": "",
+    "past_tense": "",
+    "past_participle": "",
+    "present_participle": "",
+    "plural": "",
+    "comparative": "",
+    "superlative": ""
+  },
+  "synonyms": ["word1", "word2"],
+  "antonyms": ["word1", "word2"],
+  "roots": [
+    {"part": "morpheme", "type": "root", "meaning": "中文含义"}
+  ],
+  "cognates": ["related1", "related2"],
   "collocations": [
     {"phrase": "collocation or phrase", "meaning": "中文意思"}
   ],

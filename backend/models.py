@@ -129,6 +129,7 @@ class RegisterRequest(BaseModel):
     school: Optional[str] = None
     grade: Optional[str] = None
     learning_level: Optional[str] = None
+    invite_code: Optional[str] = Field(default=None, min_length=4, max_length=16)
 
     @field_validator("agree_terms")
     @classmethod
@@ -413,3 +414,137 @@ class DashboardMetrics(BaseModel):
 
 # Resolve forward references
 TokenResponse.model_rebuild()
+
+
+# ---------------------------------------------------------------------------
+# Word books / SRS (Layer 5: 背单词功能)
+# ---------------------------------------------------------------------------
+
+class WordBookCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    description: Optional[str] = Field(default=None, max_length=255)
+    cover_emoji: Optional[str] = Field(default="📘", max_length=8)
+    sort_order: int = Field(default=0)
+
+
+class WordBookUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    description: Optional[str] = Field(default=None, max_length=255)
+    cover_emoji: Optional[str] = Field(default=None, max_length=8)
+    sort_order: Optional[int] = None
+    is_active: Optional[bool] = None
+
+
+class WordBookOut(BaseModel):
+    id: int
+    name: str
+    description: Optional[str] = None
+    cover_emoji: str = "📘"
+    word_count: int = 0
+    is_active: bool = True
+    sort_order: int = 0
+    created_at: str
+    updated_at: Optional[str] = None
+
+
+class WordBookEntryOut(BaseModel):
+    id: int
+    word: str
+    order_index: int
+
+
+class WordBookEntriesAdd(BaseModel):
+    words: List[str]
+
+
+class WordBookEntriesAddResult(BaseModel):
+    added: int
+    skipped: int
+    total: int
+
+
+class StudyPlanCreate(BaseModel):
+    book_id: int
+    total_days: int = Field(default=100, ge=1, le=3650)
+    words_per_day: int = Field(default=20, ge=20, le=500)
+
+
+class StudyPlanOut(BaseModel):
+    id: int
+    user_id: int
+    book_id: int
+    book_name: str
+    total_days: int
+    words_per_day: int
+    start_date: str
+    is_active: bool
+    completed_at: Optional[str] = None
+    created_at: str
+
+
+class StudyCardOut(BaseModel):
+    """A single word card returned to the client during a session."""
+    id: int
+    word: str
+    status: int
+    ease_factor: float
+    interval_days: int
+    repetitions: int
+    last_rating: Optional[int] = None
+    next_due_date: Optional[str] = None
+    is_new: bool = False  # convenience: status == 0
+
+
+class StudyQueueOut(BaseModel):
+    """Today's queue: review-due cards first, then today's new cards."""
+    plan: Optional[StudyPlanOut] = None
+    review_cards: List[StudyCardOut] = []
+    new_cards: List[StudyCardOut] = []
+    completed_today: int = 0
+    target_today: int = 0
+
+
+class ReviewSubmitRequest(BaseModel):
+    card_id: int
+    rating: int = Field(ge=0, le=2)  # 0=不会, 1=模糊, 2=认识
+    duration_seconds: Optional[int] = Field(default=None, ge=0, le=3600)
+
+
+class ReviewSubmitResponse(BaseModel):
+    card_id: int
+    next_due_date: str
+    interval_days: int
+    repetitions: int
+    status: int
+
+
+class StudyStatsOut(BaseModel):
+    total_words: int = 0
+    new_words: int = 0
+    learning_words: int = 0
+    review_words: int = 0
+    mastered_words: int = 0
+    studied_today: int = 0
+    target_today: int = 0
+    streak_days: int = 0
+    total_sessions: int = 0
+    total_minutes: int = 0
+
+
+class StudyProgressOut(BaseModel):
+    plan: Optional[StudyPlanOut] = None
+    stats: StudyStatsOut
+    recent_sessions: List["StudySessionOut"] = []
+
+
+class StudySessionOut(BaseModel):
+    session_date: str
+    new_count: int
+    review_count: int
+    known_count: int
+    fuzzy_count: int
+    unknown_count: int
+    duration_seconds: int
+
+
+StudyProgressOut.model_rebuild()

@@ -9,7 +9,20 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from database import init_db
-from routers import admin, articles, auth, cache, lookup, membership, profile, settings, words
+from routers import (
+    admin,
+    admin_wordbooks,
+    articles,
+    auth,
+    cache,
+    lookup,
+    membership,
+    profile,
+    referral,
+    settings,
+    study,
+    words,
+)
 
 os.makedirs("data", exist_ok=True)
 
@@ -77,7 +90,10 @@ app.include_router(cache.router)
 app.include_router(auth.router)
 app.include_router(profile.router)
 app.include_router(membership.router)
+app.include_router(referral.router)
+app.include_router(study.router)
 app.include_router(admin.router)
+app.include_router(admin_wordbooks.router)
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ DB_PATH = os.path.join(BASE_DIR, "data", "vocab.db")
 AUDIO_DIR = os.path.join(BASE_DIR, "data", "audio")
 AVATAR_DIR = os.path.join(BASE_DIR, "data", "avatars")
 
-CURRENT_SCHEMA_VERSION = 3
+CURRENT_SCHEMA_VERSION = 5
 
 
 async def init_db() -> None:
@@ -59,6 +59,14 @@ async def init_db() -> None:
         if current_version < 3:
             await _migrate_v3_user_fields(db)
             await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (3,))
+
+        if current_version < 4:
+            await _migrate_v4_referral_and_tts_cache(db)
+            await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (4,))
+
+        if current_version < 5:
+            await _migrate_v5_study_tables(db)
+            await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (5,))
 
         await db.commit()
 
@@ -398,6 +406,171 @@ async def _migrate_v3_user_fields(db: aiosqlite.Connection) -> None:
                 "UPDATE users SET learning_level = NULL WHERE id = ?",
                 (row["id"],),
             )
+    await db.commit()
+
+
+async def _migrate_v4_referral_and_tts_cache(db: aiosqlite.Connection) -> None:
+    """Add invite_code / referred_by columns to users and create tts_audio_cache.
+
+    invite_code is 8-char uppercase alphanumeric; referred_by points to the
+    inviter's users.id. Both nullable. tts_audio_cache stores generic TTS
+    output keyed by lowercased text (used for example sentences and base
+    forms in the dictionary view).
+    """
+    try:
+        await db.execute("ALTER TABLE users ADD COLUMN invite_code TEXT")
+    except Exception:
+        pass
+    try:
+        await db.execute("ALTER TABLE users ADD COLUMN referred_by INTEGER REFERENCES users(id)")
+    except Exception:
+        pass
+    await db.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_invite_code "
+        "ON users(invite_code) WHERE invite_code IS NOT NULL"
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_users_referred_by ON users(referred_by)"
+    )
+
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS tts_audio_cache (
+            text TEXT PRIMARY KEY,
+            audio_data BLOB NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.commit()
+
+
+async def _migrate_v5_study_tables(db: aiosqlite.Connection) -> None:
+    """Layer 5: 背单词功能 (vocabulary memorization with SRS).
+
+    Adds 5 tables:
+      - word_books             : admin-managed word books (e.g. 中考, 高考, 四级)
+      - word_book_entries      : individual words inside a book (with order)
+      - user_study_plans       : a user's plan over a chosen book (days + per-day count)
+      - user_study_cards       : per-user SRS state for each word in their plan
+      - user_study_sessions    : per-day completion / stats records
+    """
+    # 1. word_books — global, admin-managed
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS word_books (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            description TEXT,
+            cover_emoji TEXT DEFAULT '📘',
+            word_count INTEGER DEFAULT 0,
+            is_active INTEGER DEFAULT 1,
+            sort_order INTEGER DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_word_books_active ON word_books(is_active, sort_order)")
+
+    # 2. word_book_entries — words inside each book
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS word_book_entries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            book_id INTEGER NOT NULL REFERENCES word_books(id) ON DELETE CASCADE,
+            word TEXT NOT NULL,
+            order_index INTEGER NOT NULL DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (book_id, word)
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_word_book_entries_book "
+        "ON word_book_entries(book_id, order_index)"
+    )
+
+    # 3. user_study_plans — one active plan per user (per book)
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_study_plans (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            book_id INTEGER NOT NULL REFERENCES word_books(id),
+            total_days INTEGER NOT NULL,
+            words_per_day INTEGER NOT NULL,
+            start_date TEXT NOT NULL,
+            is_active INTEGER DEFAULT 1,
+            completed_at TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (user_id, book_id)
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_user_plans_user "
+        "ON user_study_plans(user_id, is_active)"
+    )
+
+    # 4. user_study_cards — per-user, per-word SRS state
+    # status:  0=new (not yet learned), 1=learning, 2=review, 3=mastered
+    # last_rating: 0=不会, 1=模糊, 2=认识 (most recent)
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_study_cards (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            plan_id INTEGER NOT NULL REFERENCES user_study_plans(id) ON DELETE CASCADE,
+            book_id INTEGER NOT NULL REFERENCES word_books(id),
+            word TEXT NOT NULL,
+            status INTEGER DEFAULT 0,
+            ease_factor REAL DEFAULT 2.5,
+            interval_days INTEGER DEFAULT 0,
+            repetitions INTEGER DEFAULT 0,
+            lapses INTEGER DEFAULT 0,
+            last_rating INTEGER,
+            next_due_date TEXT,
+            last_reviewed_at TIMESTAMP,
+            scheduled_day INTEGER,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (user_id, plan_id, word)
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_user_cards_due "
+        "ON user_study_cards(user_id, next_due_date, status)"
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_user_cards_plan "
+        "ON user_study_cards(plan_id, scheduled_day)"
+    )
+
+    # 5. user_study_sessions — daily roll-up of work done
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_study_sessions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            plan_id INTEGER REFERENCES user_study_plans(id) ON DELETE SET NULL,
+            session_date TEXT NOT NULL,
+            new_count INTEGER DEFAULT 0,
+            review_count INTEGER DEFAULT 0,
+            known_count INTEGER DEFAULT 0,
+            fuzzy_count INTEGER DEFAULT 0,
+            unknown_count INTEGER DEFAULT 0,
+            duration_seconds INTEGER DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (user_id, session_date)
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_user_sessions_user "
+        "ON user_study_sessions(user_id, session_date DESC)"
+    )
+
     await db.commit()
 
 

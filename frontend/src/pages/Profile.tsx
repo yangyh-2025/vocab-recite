@@ -12,6 +12,7 @@ import {
   Typography,
   Space,
   Divider,
+  Progress,
 } from 'antd'
 import {
   CrownOutlined,
@@ -19,9 +20,12 @@ import {
   LogoutOutlined,
   DeleteOutlined,
   LockOutlined,
+  ReadOutlined,
 } from '@ant-design/icons'
 import { api, UserSelf } from '../lib/api'
 import { useAuth } from '../contexts/AuthContext'
+import { studyApi } from '../services/api'
+import type { StudyProgress } from '../types'
 
 const { Title, Text } = Typography
 
@@ -79,6 +83,7 @@ export default function Profile() {
   const [delSending, setDelSending] = useState(false)
   const [delCountdown, setDelCountdown] = useState(0)
   const [deleting, setDeleting] = useState(false)
+  const [progress, setProgress] = useState<StudyProgress | null>(null)
 
   const educationStage = Form.useWatch('learning_level', form)
 
@@ -100,6 +105,14 @@ export default function Profile() {
     const t = window.setTimeout(() => setDelCountdown((c) => c - 1), 1000)
     return () => window.clearTimeout(t)
   }, [delCountdown])
+
+  useEffect(() => {
+    if (!user) return
+    studyApi
+      .getProgress()
+      .then((res) => setProgress(res.data))
+      .catch(() => setProgress(null))
+  }, [user])
 
   const handleSave = async (values: ProfileFormValues) => {
     setSaving(true)
@@ -243,6 +256,9 @@ export default function Profile() {
           </Space>
         </div>
       </Card>
+
+      {/* Learning progress */}
+      <StudyProgressCard progress={progress} onGo={() => navigate('/study')} />
 
       {/* Profile form */}
       <Card title={<span className="text-base font-semibold">个人资料</span>} style={{ borderRadius: 20 }}>
@@ -466,6 +482,142 @@ export default function Profile() {
           </div>
         </Form>
       </Modal>
+    </div>
+  )
+}
+
+interface StudyProgressCardProps {
+  progress: StudyProgress | null
+  onGo: () => void
+}
+
+function StudyProgressCard({ progress, onGo }: StudyProgressCardProps) {
+  if (!progress) return null
+
+  const { plan, stats, recent_sessions } = progress
+  const target = stats.target_today || (plan ? plan.words_per_day : 0)
+  const todayPercent =
+    target > 0 ? Math.min(100, Math.round((stats.studied_today / target) * 100)) : 0
+  const masteryPercent =
+    stats.total_words > 0
+      ? Math.round((stats.mastered_words / stats.total_words) * 100)
+      : 0
+
+  return (
+    <Card style={{ borderRadius: 20 }}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <ReadOutlined style={{ color: 'var(--apple-blue)' }} />
+            <span className="text-base font-semibold text-[var(--apple-text)]">
+              背单词进度
+            </span>
+          </div>
+          {plan ? (
+            <div className="mt-1 text-sm text-[var(--apple-text-secondary)]">
+              当前词书：{plan.book_name} · 每日 {plan.words_per_day} 词 · 共 {plan.total_days} 天
+            </div>
+          ) : (
+            <div className="mt-1 text-sm text-[var(--apple-text-secondary)]">
+              尚未创建学习计划
+            </div>
+          )}
+        </div>
+        <Button onClick={onGo} className="rounded-xl">
+          {plan ? '继续学习' : '开始背单词'}
+        </Button>
+      </div>
+
+      {plan && (
+        <>
+          <div className="mt-4">
+            <div className="mb-1.5 flex justify-between text-xs text-[var(--apple-text-secondary)]">
+              <span>今日进度</span>
+              <span>
+                {stats.studied_today} / {target}
+              </span>
+            </div>
+            <Progress
+              percent={todayPercent}
+              showInfo={false}
+              strokeColor="var(--apple-blue)"
+              trailColor="#E5E5EA"
+            />
+          </div>
+
+          <div className="mt-3">
+            <div className="mb-1.5 flex justify-between text-xs text-[var(--apple-text-secondary)]">
+              <span>已掌握</span>
+              <span>
+                {stats.mastered_words} / {stats.total_words}
+              </span>
+            </div>
+            <Progress
+              percent={masteryPercent}
+              showInfo={false}
+              strokeColor="var(--apple-green)"
+              trailColor="#E5E5EA"
+            />
+          </div>
+
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <StatCell label="新词" value={stats.new_words} />
+            <StatCell label="学习中" value={stats.learning_words} />
+            <StatCell label="复习中" value={stats.review_words} />
+            <StatCell label="已掌握" value={stats.mastered_words} />
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-[var(--apple-text-secondary)]">
+            <span>连续学习 {stats.streak_days} 天</span>
+            <span>累计 {stats.total_sessions} 天</span>
+            <span>累计学习 {stats.total_minutes} 分钟</span>
+          </div>
+
+          {recent_sessions.length > 0 && (
+            <div className="mt-4">
+              <div className="mb-2 text-xs uppercase tracking-widest text-[var(--apple-text-secondary)]">
+                最近 14 天
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {recent_sessions.slice(0, 14).reverse().map((s) => {
+                  const total = s.new_count + s.review_count
+                  const intensity =
+                    total === 0 ? 0 : Math.min(1, total / Math.max(target || 1, 1))
+                  const bg =
+                    intensity === 0
+                      ? '#F2F2F7'
+                      : `rgba(0,122,255,${0.2 + 0.6 * intensity})`
+                  return (
+                    <span
+                      key={s.session_date}
+                      title={`${s.session_date} · 学习 ${total} 词`}
+                      className="h-7 w-7 rounded-md text-[10px] font-medium text-white"
+                      style={{
+                        backgroundColor: bg,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        color: intensity === 0 ? 'var(--apple-text-tertiary)' : '#fff',
+                      }}
+                    >
+                      {total > 0 ? total : ''}
+                    </span>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </Card>
+  )
+}
+
+function StatCell({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="rounded-xl bg-[#F9F9FB] px-3 py-2.5 text-center">
+      <div className="text-lg font-semibold text-[var(--apple-text)]">{value}</div>
+      <div className="mt-0.5 text-xs text-[var(--apple-text-secondary)]">{label}</div>
     </div>
   )
 }
