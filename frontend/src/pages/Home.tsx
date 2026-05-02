@@ -195,7 +195,6 @@ export default function Home() {
   const [search, setSearch] = useState('')
   const [importOpen, setImportOpen] = useState(false)
   const [genOpen, setGenOpen] = useState(false)
-  const [fabOpen, setFabOpen] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
   const navigate = useNavigate()
   const { user } = useAuth()
@@ -243,7 +242,6 @@ export default function Home() {
   const handleTabChange = useCallback((key: string) => {
     setTab(key as WordStatus)
     setPage(1)
-    setSelectedIds(new Set())
   }, [])
 
   const handleToggleSelect = useCallback((id: number) => {
@@ -255,13 +253,32 @@ export default function Home() {
     })
   }, [])
 
-  const handleSelectAll = useCallback(() => {
-    setSelectedIds(new Set(items.map((i) => i.word_id)))
+  const handleSelectAllOnPage = useCallback(() => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      items.forEach((i) => next.add(i.word_id))
+      return next
+    })
+  }, [items])
+
+  const handleDeselectPage = useCallback(() => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      items.forEach((i) => next.delete(i.word_id))
+      return next
+    })
   }, [items])
 
   const handleClearSelect = useCallback(() => {
     setSelectedIds(new Set())
   }, [])
+
+  const currentPageSelectedCount = items.reduce(
+    (acc, item) => acc + (selectedIds.has(item.word_id) ? 1 : 0),
+    0,
+  )
+  const allCurrentPageSelected =
+    items.length > 0 && currentPageSelectedCount === items.length
 
   const handleBatchDelete = useCallback(async () => {
     if (selectedIds.size === 0) return
@@ -320,6 +337,12 @@ export default function Home() {
       try {
         await wordApi.delete(id)
         message.success('删除成功')
+        setSelectedIds((prev) => {
+          if (!prev.has(id)) return prev
+          const next = new Set(prev)
+          next.delete(id)
+          return next
+        })
         fetchByStatus(tab, page)
       } catch {
         message.error('删除失败')
@@ -398,17 +421,31 @@ export default function Home() {
         </Space>
       </div>
 
-      {/* Mobile Search */}
-      <div className="md:hidden">
-        <Input.Search
-          placeholder="搜索单词"
-          allowClear
-          onSearch={(v) => setSearch(v)}
-          onChange={(e) => {
-            if (e.target.value === '') setSearch('')
-          }}
-          className="apple-search"
-        />
+      {/* Mobile Toolbar */}
+      <div className="md:hidden flex items-center gap-2 flex-wrap">
+        <Button
+          type="primary"
+          icon={<PlusOutlined />}
+          onClick={() => setImportOpen(true)}
+          className="rounded-xl"
+        >
+          导入单词
+        </Button>
+        <Button
+          type="primary"
+          icon={<ThunderboltOutlined />}
+          onClick={handleOpenGen}
+          className="rounded-xl"
+        >
+          生成文章
+        </Button>
+        <Button
+          icon={<HistoryOutlined />}
+          onClick={() => navigate('/history')}
+          className="rounded-xl"
+        >
+          历史记录
+        </Button>
       </div>
 
       {/* Segmented Tabs */}
@@ -421,17 +458,32 @@ export default function Home() {
       {/* New tab banner */}
       {tab === 'new' && (
         <div className="mb-3 rounded-2xl bg-[var(--apple-blue)]/10 p-3 text-sm text-[var(--apple-blue)]">
-          ✨ 系统会自动按每日 20 张额度，把未学习的词排入今日学习计划
+          ✨ 新词按你的每日计划自动安排，复习词由艾宾浩斯曲线决定；未学完的新词不累积，复习词会顺延
         </div>
       )}
 
       {/* Batch actions bar */}
       {selectedIds.size > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-white p-3 shadow-[var(--apple-shadow-md)]">
-          <span className="text-sm font-medium">已选 {selectedIds.size} 个</span>
+          <span className="text-sm font-medium">
+            已选 {selectedIds.size} 个
+            <span className="ml-1 text-xs text-[var(--apple-text-secondary)]">
+              （跨栏目/跨页保留）
+            </span>
+          </span>
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            <Button type="link" size="small" onClick={handleSelectAll}>全选本页</Button>
-            <Button type="link" size="small" onClick={handleClearSelect}>取消全选</Button>
+            {allCurrentPageSelected ? (
+              <Button type="link" size="small" onClick={handleDeselectPage}>
+                取消本页
+              </Button>
+            ) : (
+              <Button type="link" size="small" onClick={handleSelectAllOnPage}>
+                全选本页
+              </Button>
+            )}
+            <Button type="link" size="small" onClick={handleClearSelect}>
+              清空选择
+            </Button>
             <Button size="small" danger onClick={handleBatchDelete}>批量删除</Button>
             <Button
               type="primary"
@@ -482,65 +534,11 @@ export default function Home() {
             total={total}
             size="small"
             showSizeChanger={false}
-            onChange={(p) => {
-              setPage(p)
-              setSelectedIds(new Set())
-            }}
+            onChange={(p) => setPage(p)}
           />
         </div>
       )}
 
-      {/* Mobile FAB */}
-      <div className="md:hidden">
-        {fabOpen && (
-          <>
-            <div
-              className="fixed inset-0 z-[89] bg-black/20"
-              onClick={() => setFabOpen(false)}
-            />
-            <div className="fixed right-5 bottom-[calc(76px+var(--safe-bottom))] z-[91] flex flex-col items-end gap-3">
-              <button
-                className="flex items-center gap-2 rounded-full bg-white px-4 py-3 text-sm font-medium text-[var(--apple-text)] shadow-lg transition-transform active:scale-95"
-                onClick={() => {
-                  setImportOpen(true)
-                  setFabOpen(false)
-                }}
-              >
-                <PlusOutlined />
-                导入单词
-              </button>
-              <button
-                className="flex items-center gap-2 rounded-full bg-[var(--apple-blue)] px-4 py-3 text-sm font-medium text-white shadow-lg transition-transform active:scale-95"
-                onClick={() => {
-                  setFabOpen(false)
-                  handleOpenGen()
-                }}
-              >
-                <ThunderboltOutlined />
-                生成文章
-              </button>
-            </div>
-          </>
-        )}
-        <button className="fab md:hidden" onClick={() => setFabOpen(!fabOpen)}>
-          {fabOpen ? (
-            <svg
-              width="24"
-              height="24"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-            >
-              <line x1="6" y1="6" x2="18" y2="18" />
-              <line x1="18" y1="6" x2="6" y2="18" />
-            </svg>
-          ) : (
-            <PlusOutlined />
-          )}
-        </button>
-      </div>
 
       <WordImportModal
         open={importOpen}

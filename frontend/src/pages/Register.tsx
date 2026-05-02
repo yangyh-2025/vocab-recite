@@ -151,7 +151,7 @@ export default function Register() {
           <p className="mt-2 text-sm text-[var(--apple-text-secondary)]">
             {hasInviteCode
               ? '使用邀请码注册，您与邀请人各得 7 天 PRO 会员'
-              : '欢迎加入文章背词'}
+              : '欢迎加入文中背单词'}
           </p>
         </div>
 

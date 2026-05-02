@@ -3,7 +3,6 @@ import { ConfigProvider, Dropdown, Tag, Avatar } from 'antd'
 import type { MenuProps } from 'antd'
 import {
   BookOutlined,
-  HistoryOutlined,
   SearchOutlined,
   UserOutlined,
   CrownOutlined,
@@ -43,6 +42,7 @@ import AdminLayout from './pages/admin/AdminLayout'
 import AdminDashboard from './pages/admin/AdminDashboard'
 import LLMConfig from './pages/admin/LLMConfig'
 import EmailConfig from './pages/admin/EmailConfig'
+import AdminMarketing from './pages/admin/AdminMarketing'
 import CaptchaConfig from './pages/admin/CaptchaConfig'
 import AdminCachePreload from './pages/admin/AdminCachePreload'
 import AdminWordBooks from './pages/admin/AdminWordBooks'
@@ -66,15 +66,13 @@ const desktopGroups: Array<{
   match?: string[]
 }> = [
   { key: '/study', label: '背单词', icon: ReadOutlined, match: ['/study'] },
-  { key: '/words', label: '单词库', icon: BookOutlined, match: ARTICLE_PATHS },
-  { key: '/history', label: '历史记录', icon: HistoryOutlined, match: ['/history'] },
+  { key: '/words', label: '文中背单词', icon: BookOutlined, match: ARTICLE_PATHS },
   { key: '/dictionary', label: 'AI查词', icon: SearchOutlined, match: ['/dictionary'] },
 ]
 
 const mobileNavItems: NavItem[] = [
   { key: '/study', icon: ReadOutlined, label: '背单词' },
-  { key: '/words', icon: BookOutlined, label: '单词库', match: ARTICLE_PATHS },
-  { key: '/history', icon: HistoryOutlined, label: '历史' },
+  { key: '/words', icon: BookOutlined, label: '文中背单词', match: ARTICLE_PATHS },
   { key: '/dictionary', icon: SearchOutlined, label: '查词' },
 ]
 
@@ -161,12 +159,15 @@ function DesktopNav({ currentPath }: { currentPath: string }) {
     <header className="glass sticky top-0 z-50 safe-area-top hidden md:block">
       <div className="mx-auto max-w-6xl px-4 md:px-6">
         <div className="flex h-14 items-center">
-          <Link to="/study" className="mr-8 shrink-0">
+          <Link to="/study" className="mr-8 shrink-0 flex items-center gap-2">
             <img
               src="/logo.png"
               alt="文中背单词"
               className="h-8 w-auto object-contain"
             />
+            <span className="text-base font-semibold tracking-wide text-[var(--apple-text)]">
+              文中背单词
+            </span>
           </Link>
 
           <nav className="flex items-center gap-1">
@@ -229,11 +230,16 @@ function MainLayout() {
 
       <div className="glass sticky top-0 z-40 md:hidden safe-area-top">
         <div className="flex h-12 items-center justify-between px-4">
-          <img
-            src="/logo.png"
-            alt="文中背单词"
-            className="h-6 w-auto object-contain"
-          />
+          <div className="flex items-center gap-2">
+            <img
+              src="/logo.png"
+              alt="文中背单词"
+              className="h-6 w-auto object-contain"
+            />
+            <span className="text-sm font-semibold tracking-wide text-[var(--apple-text)]">
+              文中背单词
+            </span>
+          </div>
           <UserMenu />
         </div>
       </div>
@@ -292,6 +298,7 @@ function App() {
               <Route index element={<AdminDashboard />} />
               <Route path="llm" element={<LLMConfig />} />
               <Route path="email" element={<EmailConfig />} />
+              <Route path="marketing" element={<AdminMarketing />} />
               <Route path="captcha" element={<CaptchaConfig />} />
               <Route path="word-books" element={<AdminWordBooks />} />
               <Route path="cache" element={<AdminCachePreload />} />

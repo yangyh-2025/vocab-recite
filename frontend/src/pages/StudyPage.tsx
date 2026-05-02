@@ -190,25 +190,6 @@ export default function StudyPage() {
           )}
         </div>
 
-        <div className="rounded-2xl bg-white p-5 shadow-[var(--apple-shadow-md)]">
-          <div className="text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]">
-            可选其他词书
-          </div>
-          {books.length === 0 ? (
-            <div className="mt-3 text-sm text-[var(--apple-text-secondary)]">
-              暂无可用词书
-            </div>
-          ) : (
-            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {books
-                .filter((b) => b.id !== plan.book_id)
-                .map((b) => (
-                  <BookCard key={b.id} book={b} onPick={() => openSetup(b)} />
-                ))}
-            </div>
-          )}
-        </div>
-
         <PlanSetupModal
           state={setup}
           books={books}

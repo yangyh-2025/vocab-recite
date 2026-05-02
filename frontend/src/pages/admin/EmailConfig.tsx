@@ -48,7 +48,7 @@ export default function EmailConfig() {
         smtp_user: data.smtp_user,
         smtp_password: '',
         smtp_from: data.smtp_from,
-        smtp_from_name: data.smtp_from_name ?? '文章背词',
+        smtp_from_name: data.smtp_from_name ?? '文中背单词',
         smtp_use_tls: data.smtp_use_tls ?? true,
       });
     } catch (err: any) {
@@ -134,7 +134,7 @@ export default function EmailConfig() {
               <Input placeholder="留空将使用发件账号" size="large" />
             </Form.Item>
             <Form.Item label="发件人名称" name="smtp_from_name">
-              <Input placeholder="文章背词" size="large" />
+              <Input placeholder="文中背单词" size="large" />
             </Form.Item>
             <Form.Item label="启用 TLS" name="smtp_use_tls" valuePropName="checked">
               <Switch />

@@ -234,20 +234,55 @@ body {
   background: rgba(0, 0, 0, 0.04) !important;
 }
 
-/* 实心 danger 按钮 */
-.ant-btn-dangerous:not(.ant-btn-text) {
+/* Primary danger 按钮：实心红底白字（高强度，用于最终确认类操作） */
+.ant-btn-primary.ant-btn-dangerous {
   background: var(--apple-red) !important;
   border-color: var(--apple-red) !important;
+  color: #FFFFFF !important;
 }
 
-/* text 类型的 danger 按钮只红字 */
-.ant-btn-text.ant-btn-dangerous {
+.ant-btn-primary.ant-btn-dangerous:hover {
+  background: #E0352B !important;
+  border-color: #E0352B !important;
+  color: #FFFFFF !important;
+}
+
+.ant-btn-primary.ant-btn-dangerous:active {
+  background: #C82A21 !important;
+  border-color: #C82A21 !important;
+  color: #FFFFFF !important;
+}
+
+/* Default danger 按钮：白底红字红边（克制，用于次要的破坏性操作） */
+.ant-btn-dangerous:not(.ant-btn-primary):not(.ant-btn-text):not(.ant-btn-link) {
+  background: #FFFFFF !important;
+  border-color: var(--apple-red) !important;
+  color: var(--apple-red) !important;
+}
+
+.ant-btn-dangerous:not(.ant-btn-primary):not(.ant-btn-text):not(.ant-btn-link):hover {
+  background: rgba(255, 59, 48, 0.06) !important;
+  border-color: var(--apple-red) !important;
+  color: var(--apple-red) !important;
+}
+
+.ant-btn-dangerous:not(.ant-btn-primary):not(.ant-btn-text):not(.ant-btn-link):active {
+  background: rgba(255, 59, 48, 0.12) !important;
+  border-color: var(--apple-red) !important;
+  color: var(--apple-red) !important;
+}
+
+/* text / link 类型的 danger 按钮只红字 */
+.ant-btn-text.ant-btn-dangerous,
+.ant-btn-link.ant-btn-dangerous {
   color: var(--apple-red) !important;
   background: transparent !important;
 }
 
-.ant-btn-text.ant-btn-dangerous:hover {
+.ant-btn-text.ant-btn-dangerous:hover,
+.ant-btn-link.ant-btn-dangerous:hover {
   background: rgba(255, 59, 48, 0.08) !important;
+  color: var(--apple-red) !important;
 }
 
 /* Collapse 样式 */
@@ -461,36 +496,6 @@ body {
 
 .mobile-tab-bar-item.active {
   font-weight: 600;
-}
-
-/* ===== 悬浮操作按钮（FAB） ===== */
-.fab {
-  position: fixed;
-  right: 20px;
-  bottom: calc(20px + var(--safe-bottom));
-  z-index: 90;
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  background: var(--apple-blue);
-  color: #fff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 24px;
-  box-shadow: 0 4px 16px rgba(0, 122, 255, 0.35);
-  border: none;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.fab:hover {
-  transform: scale(1.05);
-  box-shadow: 0 6px 24px rgba(0, 122, 255, 0.45);
-}
-
-.fab:active {
-  transform: scale(0.95);
 }
 
 /* ===== 移动端底部 Sheet ===== */

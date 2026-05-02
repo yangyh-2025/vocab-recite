@@ -9,9 +9,11 @@ All endpoints require ``Depends(get_current_admin)`` except ``/login`` and
 
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
-from typing import Optional
+import time
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
@@ -33,6 +35,9 @@ from models import (
     AdminLLMSettings,
     AdminLoginRequest,
     AdminLoginResponse,
+    AdminMarketingEmailRequest,
+    AdminMarketingEmailResponse,
+    AdminMarketingPreviewResponse,
     AdminProfile,
     AdminResetUserPasswordRequest,
     AdminUserOut,
@@ -395,7 +400,7 @@ async def get_email_settings(_admin: dict = Depends(get_current_admin)):
         smtp_user=raw.get("smtp_user", "") or "",
         smtp_password_set=bool(raw.get("smtp_password_enc")),
         smtp_from=raw.get("smtp_from", "") or "",
-        smtp_from_name=(raw.get("smtp_from_name") or "文章背词"),
+        smtp_from_name=(raw.get("smtp_from_name") or "文中背单词"),
         smtp_use_tls=use_tls,
     )
 
@@ -434,16 +439,16 @@ async def test_email_settings(
     payload: AdminEmailTest,
     _admin: dict = Depends(get_current_admin),
 ):
-    subject = "【文章背词】SMTP 测试"
+    subject = "【文中背单词】SMTP 测试"
     html = (
         "<!doctype html><html><body style=\"font-family:-apple-system,BlinkMacSystemFont,"
         "'Segoe UI',sans-serif;padding:24px;color:#1f2937;\">"
-        "<h2 style=\"color:#5b8def;margin:0 0 16px;\">文章背词 SMTP 测试</h2>"
+        "<h2 style=\"color:#5b8def;margin:0 0 16px;\">文中背单词 SMTP 测试</h2>"
         "<p>这是一封来自管理后台的测试邮件，收到即表示 SMTP 配置成功。</p>"
         "<p style=\"color:#94a3b8;font-size:12px;\">此邮件由系统自动发送，请勿直接回复。</p>"
         "</body></html>"
     )
-    text = "文章背词 SMTP 测试\n\n这是一封来自管理后台的测试邮件，收到即表示 SMTP 配置成功。"
+    text = "文中背单词 SMTP 测试\n\n这是一封来自管理后台的测试邮件，收到即表示 SMTP 配置成功。"
     try:
         await send_email(payload.to, subject, html, text)
     except RuntimeError as exc:
@@ -452,6 +457,83 @@ async def test_email_settings(
         logger.exception("admin email test failed")
         raise HTTPException(status_code=500, detail=f"邮件发送失败: {exc}")
     return {"success": True, "message": "测试邮件已发送"}
+
+
+# ---------------------------------------------------------------------------
+# Marketing email — privacy: each recipient is sent INDIVIDUALLY (no BCC).
+# ---------------------------------------------------------------------------
+
+def _marketing_recipient_query(target: str) -> tuple[str, tuple]:
+    """Return (sql, params) selecting users.email for the given target filter."""
+    base = (
+        "SELECT email FROM users "
+        "WHERE deleted_at IS NULL AND email IS NOT NULL AND email != ''"
+    )
+    if target == "members":
+        return base + " AND member_until > datetime('now')", ()
+    if target == "non_members":
+        return base + " AND (member_until IS NULL OR member_until <= datetime('now'))", ()
+    return base, ()
+
+
+@router.get("/marketing/preview", response_model=AdminMarketingPreviewResponse)
+async def preview_marketing_targets(
+    target: Literal["all", "members", "non_members"] = "all",
+    _admin: dict = Depends(get_current_admin),
+):
+    sql, params = _marketing_recipient_query(target)
+    count_sql = f"SELECT COUNT(*) AS c FROM ({sql})"
+    async with get_db() as db:
+        async with db.execute(count_sql, params) as cur:
+            row = await cur.fetchone()
+    total = int(row["c"]) if row else 0
+    return AdminMarketingPreviewResponse(total_recipients=total, target=target)
+
+
+@router.post("/marketing/send", response_model=AdminMarketingEmailResponse)
+async def send_marketing_email(
+    req: AdminMarketingEmailRequest,
+    _admin: dict = Depends(get_current_admin),
+):
+    sql, params = _marketing_recipient_query(req.target)
+    async with get_db() as db:
+        async with db.execute(sql, params) as cur:
+            rows = await cur.fetchall()
+
+    emails = [row["email"] for row in rows]
+    total = len(emails)
+    sent = 0
+    failed = 0
+    skipped = 0
+    failed_emails: list[str] = []
+    throttle_seconds = req.throttle_ms / 1000.0
+    started = time.monotonic()
+
+    for email in emails:
+        addr = (email or "").strip()
+        if not addr or "@" not in addr:
+            skipped += 1
+            continue
+        try:
+            # Each user receives an individual send — no BCC, no batching.
+            await send_email(addr, req.subject, req.html_body, req.text_body)
+            sent += 1
+        except Exception as exc:
+            failed += 1
+            failed_emails.append(addr)
+            logger.warning("Marketing send failed to %s: %s", addr, exc)
+        if throttle_seconds > 0:
+            await asyncio.sleep(throttle_seconds)
+
+    duration = time.monotonic() - started
+    return AdminMarketingEmailResponse(
+        total_recipients=total,
+        sent=sent,
+        failed=failed,
+        skipped=skipped,
+        failed_emails=failed_emails,
+        duration_seconds=round(duration, 3),
+    )
 
 
 # ---------------------------------------------------------------------------

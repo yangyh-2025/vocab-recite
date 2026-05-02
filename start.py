@@ -39,7 +39,7 @@ def print_banner():
 
     print()
     print(bar)
-    print("  📚  文章背词 已启动")
+    print("  📚  文中背单词 已启动")
     print(bar)
     print(f"  🌐  用户前端     {frontend_url}")
     print(f"  🔧  后端 API     {backend_url}")

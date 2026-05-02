@@ -11,11 +11,10 @@ interface MilestoneTrackProps {
 }
 
 const DEFAULT_MILESTONES: Milestone[] = [
-  { day: 7, reward: 1 },
-  { day: 14, reward: 1 },
-  { day: 30, reward: 3 },
-  { day: 60, reward: 5 },
-  { day: 100, reward: 7 },
+  { day: 3, reward: 500 },
+  { day: 7, reward: 1000 },
+  { day: 14, reward: 2000 },
+  { day: 30, reward: 5000 },
 ]
 
 export default function MilestoneTrack({
@@ -30,7 +29,7 @@ export default function MilestoneTrack({
   return (
     <div className="rounded-2xl bg-[#F5F5F7] p-4">
       <div className="mb-2 text-xs font-medium text-[var(--apple-text-secondary)]">
-        签到里程碑
+        签到连签奖励
       </div>
       <div className="flex items-start justify-between">
         {milestones.map((m, idx) => {
@@ -97,7 +96,7 @@ export default function MilestoneTrack({
                 }`}
               >
                 <div>第{m.day}天</div>
-                <div>+{m.reward}天会员</div>
+                <div>+{m.reward}积分</div>
               </div>
             </div>
           )

@@ -467,6 +467,11 @@ async def recover_password(
     if email_lower != (current.get("email") or "").strip().lower():
         raise HTTPException(status_code=400, detail="邮箱与账号不匹配")
 
+    phone_input = (payload.phone or "").strip()
+    phone_current = (current.get("phone") or "").strip()
+    if phone_input != phone_current:
+        raise HTTPException(status_code=400, detail="手机号与账号不匹配")
+
     if not await verification.verify_code(email_lower, payload.code, "reset"):
         raise HTTPException(status_code=400, detail="验证码无效或已过期")
 

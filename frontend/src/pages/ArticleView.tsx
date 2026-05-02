@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom'
 import { Card, Spin, message, Space, Typography, Button, Divider } from 'antd'
 import { SoundOutlined, PlusOutlined, CheckOutlined } from '@ant-design/icons'
 import { articleApi, lookupApi, wordApi } from '../services/api'
+import { playWordAudio as cachedPlayWordAudio } from '../services/audioCache'
 import type { LookupResult } from '../types'
 import AudioPlayer from '../components/AudioPlayer'
 import { useIsMobile } from '../hooks/useIsMobile'
@@ -171,7 +172,6 @@ export default function ArticleView() {
   const [wordBankId, setWordBankId] = useState<number | null>(null)
   const [sheetOpen, setSheetOpen] = useState(false)
   const isMobile = useIsMobile()
-  const audioRef = useRef<HTMLAudioElement | null>(null)
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
@@ -237,16 +237,7 @@ export default function ArticleView() {
     }
 
     const playTts = () => {
-      const url = lookupApi.getAudioUrl(selectedPhrase)
-      if (audioRef.current) {
-        audioRef.current.pause()
-        audioRef.current.src = ''
-      }
-      const audio = new Audio(url)
-      audioRef.current = audio
-      audio.play().catch(() => {
-        // Ignore autoplay errors (browser policy)
-      })
+      void cachedPlayWordAudio(selectedPhrase)
     }
 
     doLookup()
@@ -305,16 +296,7 @@ export default function ArticleView() {
 
   const playTtsAgain = useCallback(() => {
     if (!selectedPhrase) return
-    const url = lookupApi.getAudioUrl(selectedPhrase)
-    if (audioRef.current) {
-      audioRef.current.pause()
-      audioRef.current.src = ''
-    }
-    const audio = new Audio(url)
-    audioRef.current = audio
-    audio.play().catch(() => {
-      // Ignore autoplay errors
-    })
+    void cachedPlayWordAudio(selectedPhrase)
   }, [selectedPhrase])
 
   const handleToggleWordBank = useCallback(async () => {

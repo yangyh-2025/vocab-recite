@@ -4,8 +4,8 @@ import MilestoneTrack from './MilestoneTrack'
 export interface CalendarDay {
   date: string
   checked: boolean
-  days_granted: number
-  is_milestone: boolean
+  points_granted: number
+  is_streak_bonus: boolean
   is_today: boolean
   is_future: boolean
 }
@@ -16,9 +16,9 @@ export interface CheckinCalendar {
   days: CalendarDay[]
   current_streak: number
   checked_in_today: boolean
-  today_reward_days: number
-  next_milestone: number | null
-  days_to_next: number | null
+  today_reward_points: number
+  next_streak_bonus: number | null
+  days_to_next_bonus: number | null
 }
 
 interface CheckinPanelProps {
@@ -48,8 +48,8 @@ export default function CheckinPanel({
   const checkedCount = calendar?.days.filter((d) => d.checked).length ?? 0
   const streak = calendar?.current_streak ?? 0
   const checkedInToday = calendar?.checked_in_today ?? false
-  const daysToNext = calendar?.days_to_next ?? null
-  const nextMilestone = calendar?.next_milestone ?? null
+  const daysToNext = calendar?.days_to_next_bonus ?? null
+  const nextMilestone = calendar?.next_streak_bonus ?? null
 
   return (
     <div
@@ -130,14 +130,14 @@ export default function CheckinPanel({
               ? '签到中...'
               : checkedInToday
                 ? '今日已签到'
-                : `立即签到 +${calendar?.today_reward_days ?? 0}天`}
+                : `立即签到 +${calendar?.today_reward_points ?? 0}积分`}
           </button>
 
           <MilestoneTrack currentStreak={streak} />
 
           {!checkedInToday && nextMilestone && daysToNext != null && daysToNext > 0 && (
             <div className="rounded-xl bg-[#F5F5F7] p-3 text-center text-xs text-[var(--apple-text-secondary)]">
-              再签 <span className="font-semibold text-[var(--apple-blue)]">{daysToNext}</span> 天可获得 PRO 会员奖励
+              再签 <span className="font-semibold text-[var(--apple-blue)]">{daysToNext}</span> 天可获得连签积分奖励
             </div>
           )}
           {checkedInToday && (
@@ -157,7 +157,7 @@ function CalendarCell({ day }: { day: CalendarDay }) {
   let textColor = 'text-[var(--apple-text)]'
   let icon: React.ReactNode = null
   const ringClass = day.is_today ? 'ring-2 ring-[var(--apple-blue)]' : ''
-  const milestoneBorder = day.is_milestone && day.checked ? 'border-2 border-[#FF9500]' : ''
+  const milestoneBorder = day.is_streak_bonus && day.checked ? 'border-2 border-[#FF9500]' : ''
 
   if (day.is_future) {
     bg = 'bg-[#F9F9FB]'
@@ -174,8 +174,8 @@ function CalendarCell({ day }: { day: CalendarDay }) {
     >
       <div className="text-sm font-medium leading-tight sm:text-base">{dayNum}</div>
       {icon}
-      {day.checked && day.days_granted > 0 && (
-        <div className="text-[10px] leading-none sm:text-xs">+{day.days_granted}d</div>
+      {day.checked && day.points_granted > 0 && (
+        <div className="text-[10px] leading-none sm:text-xs">+{day.points_granted}分</div>
       )}
     </div>
   )

@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Spin, Button, Space, Typography, Input, message, Modal } from 'antd'
 import {
@@ -8,6 +8,10 @@ import {
   SearchOutlined,
 } from '@ant-design/icons'
 import { lookupApi, wordApi } from '../services/api'
+import {
+  playWordAudio as cachedPlayWordAudio,
+  playTextAudio as cachedPlayTextAudio,
+} from '../services/audioCache'
 import type { LookupResult } from '../types'
 import { useAuth } from '../contexts/AuthContext'
 
@@ -63,8 +67,6 @@ export default function DictionaryPage() {
   const [loading, setLoading] = useState(false)
   const [hasSearched, setHasSearched] = useState(false)
   const [isFocused, setIsFocused] = useState(false)
-  const audioRef = useRef<HTMLAudioElement | null>(null)
-  const exampleAudiosRef = useRef<Map<string, HTMLAudioElement>>(new Map())
   const { user } = useAuth()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -126,39 +128,11 @@ export default function DictionaryPage() {
   }, [isAnonymous])
 
   const playTts = useCallback((phrase: string) => {
-    const url = lookupApi.getAudioUrl(phrase)
-    if (audioRef.current) {
-      audioRef.current.pause()
-      audioRef.current.src = ''
-    }
-    const audio = new Audio(url)
-    audioRef.current = audio
-    audio.addEventListener('error', () => {
-      // Some browsers fire error for 429; we cannot easily detect status here.
-      // Lookup endpoint will surface 429 separately, so audio errors are silent.
-    })
-    audio.play().catch(() => {
-      // Ignore autoplay errors
-    })
+    void cachedPlayWordAudio(phrase)
   }, [])
 
   const playTextAudio = useCallback((text: string) => {
-    const trimmed = text.trim()
-    if (!trimmed) return
-    const url = lookupApi.getTextAudioUrl(trimmed)
-    let audio = exampleAudiosRef.current.get(trimmed)
-    if (!audio) {
-      audio = new Audio(url)
-      exampleAudiosRef.current.set(trimmed, audio)
-    }
-    try {
-      audio.currentTime = 0
-    } catch {
-      // ignore: some streams disallow seek before metadata loads
-    }
-    audio.play().catch(() => {
-      // Ignore autoplay errors
-    })
+    void cachedPlayTextAudio(text)
   }, [])
 
   const runSearch = useCallback(

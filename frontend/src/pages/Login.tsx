@@ -79,7 +79,7 @@ export default function Login() {
       <div className="w-full" style={{ maxWidth: 420 }}>
         <div className="mb-6 text-center">
           <Title level={2} style={{ margin: 0, fontWeight: 600, letterSpacing: '-0.5px' }}>
-            文章背词
+            文中背单词
           </Title>
           <p className="mt-2 text-sm text-[var(--apple-text-secondary)]">
             欢迎回来，继续你的英语学习之旅

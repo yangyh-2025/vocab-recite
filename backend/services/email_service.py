@@ -18,14 +18,14 @@ from services.auth import decrypt_str
 logger = logging.getLogger(__name__)
 
 BRAND_COLOR = "#5b8def"
-SITE_NAME = "文章背词"
+SITE_NAME = "文中背单词"
 CODE_TTL_MINUTES = 5
 
 _PURPOSE_META = {
-    "register": ("【文章背词】请验证您的邮箱", "邮箱注册验证"),
-    "reset": ("【文章背词】重置密码验证码", "重置登录密码"),
-    "delete_account": ("【文章背词】注销账户验证码", "注销当前账户"),
-    "rebind": ("【文章背词】更换绑定邮箱验证码", "更换绑定邮箱"),
+    "register": ("【文中背单词】请验证您的邮箱", "邮箱注册验证"),
+    "reset": ("【文中背单词】重置密码验证码", "重置登录密码"),
+    "delete_account": ("【文中背单词】注销账户验证码", "注销当前账户"),
+    "rebind": ("【文中背单词】更换绑定邮箱验证码", "更换绑定邮箱"),
 }
 
 

@@ -53,7 +53,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="文章背词 API", lifespan=lifespan)
+app = FastAPI(title="文中背单词 API", lifespan=lifespan)
 
 
 @app.exception_handler(Exception)

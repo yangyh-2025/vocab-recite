@@ -58,7 +58,7 @@ export default function AdminLogin() {
             管理后台登录
           </Title>
           <Text type="secondary" style={{ fontSize: 14 }}>
-            文章背词 · Admin Console
+            文中背单词 · Admin Console
           </Text>
         </div>
 

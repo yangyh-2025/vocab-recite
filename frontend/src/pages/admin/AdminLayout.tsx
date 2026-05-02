@@ -11,6 +11,7 @@ import {
   LockOutlined,
   CloudDownloadOutlined,
   ReadOutlined,
+  SendOutlined,
 } from '@ant-design/icons'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAdminAuth } from '../../contexts/AdminAuthContext'
@@ -22,6 +23,7 @@ const menuItems = [
   { key: '/admin', icon: <DashboardOutlined />, label: '仪表盘' },
   { key: '/admin/llm', icon: <ApiOutlined />, label: 'LLM 模型' },
   { key: '/admin/email', icon: <MailOutlined />, label: '邮件配置' },
+  { key: '/admin/marketing', icon: <SendOutlined />, label: '营销邮件' },
   { key: '/admin/captcha', icon: <SafetyOutlined />, label: '验证码' },
   { key: '/admin/word-books', icon: <ReadOutlined />, label: '词书管理' },
   { key: '/admin/cache', icon: <CloudDownloadOutlined />, label: '缓存预热' },

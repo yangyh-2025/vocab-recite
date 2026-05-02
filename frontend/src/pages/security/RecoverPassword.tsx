@@ -6,6 +6,8 @@ import { useAuth } from '../../contexts/AuthContext'
 import { CaptchaInput, SecurityPageShell, useCaptcha, useSendCode } from './_shared'
 
 interface RecoverPasswordValues {
+  email: string
+  phone: string
   code: string
   new_password: string
   confirm_password: string
@@ -37,10 +39,17 @@ export default function RecoverPassword() {
       message.warning('图形验证码加载中，请稍候')
       return
     }
+    let email: string
+    try {
+      const values = await form.validateFields(['email'])
+      email = (values.email || '').trim()
+    } catch {
+      return
+    }
     setSending(true)
     try {
       await api.post('/api/auth/send-code', {
-        email: user.email,
+        email,
         purpose: 'reset',
         captcha_session: captcha.session_id,
         captcha_code: captchaCode.trim(),
@@ -70,7 +79,8 @@ export default function RecoverPassword() {
     setSubmitting(true)
     try {
       await api.post('/api/auth/recover-password', {
-        email: user.email,
+        email: values.email.trim(),
+        phone: values.phone.trim(),
         captcha_session: captcha.session_id,
         captcha_code: captchaCode.trim(),
         code: values.code.trim(),
@@ -99,8 +109,25 @@ export default function RecoverPassword() {
         onFinish={handleSubmit}
         requiredMark={false}
       >
-        <Form.Item label="邮箱">
-          <Input value={user.email} readOnly />
+        <Form.Item
+          label="邮箱"
+          name="email"
+          rules={[
+            { required: true, message: '请输入注册邮箱' },
+            { type: 'email', message: '请输入有效的邮箱地址' },
+          ]}
+        >
+          <Input placeholder="请输入注册邮箱" autoComplete="email" />
+        </Form.Item>
+        <Form.Item
+          label="手机号"
+          name="phone"
+          rules={[
+            { required: true, message: '请输入注册手机号' },
+            { min: 11, message: '手机号至少 11 位' },
+          ]}
+        >
+          <Input placeholder="请输入注册手机号" autoComplete="tel" />
         </Form.Item>
         <Form.Item label="图形验证码" required>
           <CaptchaInput

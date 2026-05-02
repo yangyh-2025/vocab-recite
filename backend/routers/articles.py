@@ -87,24 +87,21 @@ async def generate_article_endpoint(
         logger.error(traceback.format_exc())
         raise HTTPException(status_code=500, detail=f"TTS加工失败: {str(e)}")
 
-    try:
-        audio_data = await generate_tts_audio(tts_prompt)
-    except Exception as e:
-        logger.error(f"TTS音频生成失败: {e}")
-        logger.error(traceback.format_exc())
-        raise HTTPException(status_code=500, detail=f"TTS音频生成失败: {str(e)}")
-
     word_count_for_db = config.word_count
     if word_count_for_db is None:
         min_w, max_w = _compute_word_count(len(words))
         word_count_for_db = (min_w + max_w) // 2
 
+    # Persist the article (and translation) FIRST with audio_pending=1, so a
+    # later TTS failure does not lose the article. We fill audio_path/pending
+    # after a successful TTS run below.
     async with get_db() as db:
         cursor = await db.execute(
             """INSERT INTO user_articles
             (user_id, title, content, translation, word_ids, word_level,
-             genre, theme, word_count, tts_prompt, tts_voice, audio_path)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+             genre, theme, word_count, tts_prompt, tts_voice, audio_path,
+             audio_pending)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 user_id,
                 title,
@@ -117,15 +114,11 @@ async def generate_article_endpoint(
                 word_count_for_db,
                 tts_prompt,
                 "Chloe",
-                "",  # placeholder, set after we know article_id
+                None,
+                1,
             ),
         )
         article_id = cursor.lastrowid
-        audio_rel = f"audio/{article_id}.wav"
-        await db.execute(
-            "UPDATE user_articles SET audio_path = ? WHERE id = ?",
-            (audio_rel, article_id),
-        )
 
         for word_id in config.word_ids:
             await db.execute(
@@ -140,14 +133,30 @@ async def generate_article_endpoint(
         )
         await db.commit()
 
-    # Persist audio file to disk.
+    # Try TTS. Failures are NON-FATAL: the article is already saved and we
+    # surface the failure to the client via audio_pending=True.
+    audio_pending = True
     try:
+        audio_data = await generate_tts_audio(tts_prompt)
         os.makedirs(AUDIO_DIR, exist_ok=True)
         with open(_audio_path_for(article_id), "wb") as fh:
             fh.write(audio_data)
-    except Exception as e:
-        logger.error(f"音频文件写入失败 article_id={article_id}: {e}")
-        raise HTTPException(status_code=500, detail=f"音频文件写入失败: {str(e)}")
+        audio_rel = f"audio/{article_id}.wav"
+        async with get_db() as db:
+            await db.execute(
+                "UPDATE user_articles SET audio_path = ?, audio_pending = 0 "
+                "WHERE id = ?",
+                (audio_rel, article_id),
+            )
+            await db.commit()
+        audio_pending = False
+    except Exception as exc:
+        logger.warning(
+            "article %d TTS failed: %s — saving without audio",
+            article_id,
+            exc,
+        )
+        # Leave audio_pending=1, audio_path=NULL in the DB.
 
     try:
         from services import daily_stats
@@ -157,7 +166,7 @@ async def generate_article_endpoint(
 
     await _safe_auto_check(user_id)
 
-    return {"id": article_id, "title": title}
+    return {"id": article_id, "title": title, "audio_pending": audio_pending}
 
 
 @router.get("")

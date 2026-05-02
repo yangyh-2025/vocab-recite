@@ -1,6 +1,6 @@
 """SQLite schema + lightweight migration runner.
 
-Layer 0 of the 文章背词 rebuild:
+Layer 0 of the 文中背单词 rebuild:
 - Adds the 13 new tables required by the user/membership system.
 - Keeps the existing ``words`` / ``articles`` tables so the current public API
   remains functional until Layer 2 replaces those routers.
@@ -21,7 +21,7 @@ DB_PATH = os.path.join(BASE_DIR, "data", "vocab.db")
 AUDIO_DIR = os.path.join(BASE_DIR, "data", "audio")
 AVATAR_DIR = os.path.join(BASE_DIR, "data", "avatars")
 
-CURRENT_SCHEMA_VERSION = 8
+CURRENT_SCHEMA_VERSION = 9
 
 
 async def init_db() -> None:
@@ -79,6 +79,10 @@ async def init_db() -> None:
         if current_version < 8:
             await _migrate_v8_value_type_referral_planner(db)
             await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (8,))
+
+        if current_version < 9:
+            await _migrate_v9_checkin_points(db)
+            await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (9,))
 
         await db.commit()
 
@@ -369,6 +373,7 @@ async def _create_v1_tables(db: aiosqlite.Connection) -> None:
             tts_prompt TEXT,
             tts_voice TEXT,
             audio_path TEXT,
+            audio_pending INTEGER DEFAULT 0,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
         """
@@ -820,7 +825,7 @@ async def _bootstrap_admin_and_defaults(db: aiosqlite.Connection) -> None:
         "admin.smtp_user": "",
         "admin.smtp_password_enc": "",
         "admin.smtp_from": "",
-        "admin.smtp_from_name": "文章背词",
+        "admin.smtp_from_name": "文中背单词",
         "admin.smtp_use_tls": "1",
         # Captcha switch (1 = required, 0 = disabled)
         "admin.captcha_enabled": "1",
@@ -829,7 +834,7 @@ async def _bootstrap_admin_and_defaults(db: aiosqlite.Connection) -> None:
         "admin.plan_yearly_price": "59.9",
         "admin.plan_lifetime_price": "99.9",
         # Site-wide
-        "admin.site_name": "文章背词",
+        "admin.site_name": "文中背单词",
         "admin.guest_lookup_daily_limit": "30",
     }
     for key, value in defaults.items():
@@ -877,6 +882,16 @@ async def _migrate_v8_value_type_referral_planner(db: aiosqlite.Connection) -> N
     # card and we've forced it to status=3 (interval=9999) instead.
     await _ensure_column(db, "user_study_cards", "mastered_manual", "INTEGER NOT NULL DEFAULT 0")
 
+    # 5. user_articles.audio_pending flag — 1 when TTS failed/skipped so the
+    # article was saved without audio; clients can surface "audio pending".
+    await _ensure_column(db, "user_articles", "audio_pending", "INTEGER DEFAULT 0")
+
+    await db.commit()
+
+
+async def _migrate_v9_checkin_points(db: aiosqlite.Connection) -> None:
+    """Add points_granted column to user_checkins for the new points-based check-in system."""
+    await _ensure_column(db, "user_checkins", "points_granted", "INTEGER DEFAULT 0")
     await db.commit()
 
 

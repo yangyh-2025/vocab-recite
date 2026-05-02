@@ -15,6 +15,7 @@ import {
   CopyOutlined,
   TeamOutlined,
   RightOutlined,
+  HistoryOutlined,
 } from '@ant-design/icons'
 import { api } from '../lib/api'
 import { useAuth } from '../contexts/AuthContext'
@@ -60,6 +61,18 @@ interface RedeemResult {
   points_balance?: number | null
 }
 
+interface RedemptionHistoryItem {
+  code: string
+  value_type: 'days' | 'points'
+  value: number
+  description: string | null
+  redeemed_at: string
+}
+
+interface RedemptionHistoryResponse {
+  redemptions: RedemptionHistoryItem[]
+}
+
 export default function Membership() {
   const auth = useAuth()
   const [status, setStatus] = useState<MembershipStatus | null>(null)
@@ -68,6 +81,9 @@ export default function Membership() {
   const [loading, setLoading] = useState(true)
   const [redeemCode, setRedeemCode] = useState('')
   const [redeeming, setRedeeming] = useState(false)
+  const [historyVisible, setHistoryVisible] = useState(false)
+  const [historyData, setHistoryData] = useState<RedemptionHistoryItem[]>([])
+  const [historyLoading, setHistoryLoading] = useState(false)
 
   const fetchAll = useCallback(async () => {
     try {
@@ -175,6 +191,23 @@ export default function Membership() {
     })
   }
 
+  const fetchHistory = useCallback(async () => {
+    setHistoryLoading(true)
+    try {
+      const res = await api.get<RedemptionHistoryResponse>('/api/membership/redeem-history')
+      setHistoryData(res.data.redemptions)
+    } catch (err: any) {
+      message.error(err?.response?.data?.detail || err?.message || '加载兑换记录失败')
+    } finally {
+      setHistoryLoading(false)
+    }
+  }, [])
+
+  const openHistory = useCallback(() => {
+    setHistoryVisible(true)
+    void fetchHistory()
+  }, [fetchHistory])
+
   const copyToClipboard = useCallback(async (text: string, label: string) => {
     try {
       if (navigator.clipboard && window.isSecureContext) {
@@ -218,7 +251,7 @@ export default function Membership() {
     }
     return {
       title: '试用中',
-      sub: '欢迎来到文章背词，享受 7 天 PRO 体验',
+      sub: '欢迎来到文中背单词，享受 7 天 PRO 体验',
       gradient: 'linear-gradient(135deg, #5B8DEF 0%, #007AFF 100%)',
     }
   }, [status])
@@ -283,6 +316,14 @@ export default function Membership() {
             style={{ minWidth: 120 }}
           >
             兑换
+          </Button>
+          <Button
+            size="large"
+            icon={<HistoryOutlined />}
+            onClick={openHistory}
+            style={{ minWidth: 120 }}
+          >
+            兑换历史
           </Button>
         </div>
       </Card>
@@ -373,6 +414,56 @@ export default function Membership() {
           )}
         </Card>
       )}
+
+      {/* Redemption History Modal */}
+      <Modal
+        open={historyVisible}
+        title="兑换历史"
+        onCancel={() => setHistoryVisible(false)}
+        footer={null}
+      >
+        {historyLoading ? (
+          <Skeleton active paragraph={{ rows: 4 }} />
+        ) : historyData.length === 0 ? (
+          <div className="py-8 text-center text-sm text-[var(--apple-text-secondary)]">
+            暂无兑换记录
+          </div>
+        ) : (
+          <List
+            size="small"
+            dataSource={historyData}
+            renderItem={(item) => (
+              <List.Item className="!px-0">
+                <div className="flex w-full flex-col gap-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-sm font-semibold text-[var(--apple-text)]">
+                      {item.code}
+                    </span>
+                    <span className="text-sm font-semibold text-[var(--apple-blue)]">
+                      {item.value_type === 'days'
+                        ? `${item.value} 天`
+                        : `${item.value} 积分`}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-[var(--apple-text-secondary)]">
+                      {item.value_type === 'days' ? '会员天数' : '积分'}
+                    </span>
+                    <span className="text-xs text-[var(--apple-text-tertiary)]">
+                      {new Date(item.redeemed_at).toLocaleString()}
+                    </span>
+                  </div>
+                  {item.description && (
+                    <div className="text-xs text-[var(--apple-text-tertiary)]">
+                      {item.description}
+                    </div>
+                  )}
+                </div>
+              </List.Item>
+            )}
+          />
+        )}
+      </Modal>
 
       {/* Plans */}
       <Card

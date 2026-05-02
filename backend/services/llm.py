@@ -223,11 +223,23 @@ CRITICAL RULES:
 4. Be accurate and natural. Do not invent meanings.
 5. Return ONLY the JSON. No code fences. No prose.
 6. If the input is NOT a base form (verb past tense / past participle / third-person singular / present participle, noun plural, adjective/adverb comparative or superlative), set is_base_form=false, fill base_form with the lemma, and set morph_relation to one of: "过去式" / "过去分词" / "第三人称单数" / "现在分词" / "复数" / "比较级" / "最高级". Otherwise set is_base_form=true, base_form="" and morph_relation="".
-7. inflections is filled ONLY when the entry IS a base form and the part of speech permits. Verbs: third_person / past_tense / past_participle / present_participle. Nouns: plural. Adjectives/adverbs: comparative / superlative. Use empty strings for fields that do not apply. When is_base_form=false, return inflections as an empty object {}.
+7. inflections is filled ONLY when the entry IS a base form. Specifically:
+   - Verbs (base form): provide third_person, past_tense, past_participle, present_participle.
+   - Singular countable nouns: plural = the standard plural form (cat→cats, child→children, foot→feet).
+   - Uncountable / mass nouns (information, advice, water): leave plural="".
+   - Pluralia tantum input in singular shape (chopstick, trouser, scissor): plural = the conventional plural ("chopsticks", "trousers", "scissors"); base_form remains the input.
+   - Adjectives/adverbs: comparative, superlative if applicable.
+   - Use empty strings for fields that do not apply.
+   - When is_base_form=false, return inflections as an empty object {}.
 8. synonyms / antonyms / cognates each contain at most 6 single-word English entries. Empty array if none. Cognates means words sharing the same root (e.g., for "run": runner, runaway, outrun).
 9. roots: 1-3 morphemes that compose the word, each with type one of "root" / "prefix" / "suffix". Use empty array if not applicable (e.g., simple monosyllabic words).
 10. collocations: provide 4-8 common English collocations with Chinese gloss. Empty array if truly none.
 11. examples: 2-3 example sentences in English with Chinese translations.
+12. NEVER set inflections.plural equal to the input phrase. If you cannot confidently produce a different plural form, leave it as "".
+   - Example: chopstick → inflections.plural = "chopsticks"
+   - Example: information → inflections.plural = ""
+   - Example: child → inflections.plural = "children"
+   - Example: sheep → inflections.plural = "sheep" (irreducible exception; identical form is acceptable only for true unchanging plurals)
 
 Required JSON structure:
 {

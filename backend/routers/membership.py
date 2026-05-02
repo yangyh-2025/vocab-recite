@@ -27,6 +27,8 @@ from models import (
     RedeemCodeResponse,
     RedeemPointsRequest,
     RedeemPointsResponse,
+    RedemptionHistoryItem,
+    RedemptionHistoryOut,
     TaskListOut,
 )
 from services import checkin as checkin_service
@@ -117,9 +119,9 @@ async def post_checkin(current_user: dict = Depends(get_current_user)) -> Checki
     return CheckinResponse(
         success=True,
         streak_day=int(result["streak_day"]),
-        days_granted=int(result["days_granted"]),
+        points_granted=int(result["points_granted"]),
         message=result["message"],
-        next_milestone=result.get("next_milestone"),
+        next_streak_bonus=result.get("next_streak_bonus"),
     )
 
 
@@ -176,6 +178,39 @@ async def preview_redeem(
 ) -> RedeemCodePreviewResponse:
     info = await codes_service.peek_code(payload.code)
     return RedeemCodePreviewResponse(**info)
+
+
+@router.get("/redeem-history", response_model=RedemptionHistoryOut)
+async def get_redeem_history(
+    current_user: dict = Depends(get_current_user),
+) -> RedemptionHistoryOut:
+    async with get_db() as db:
+        async with db.execute(
+            """
+            SELECT ac.code, ac.value_type, ac.days, ac.points, ac.description, cr.redeemed_at
+            FROM code_redemptions cr
+            JOIN activation_codes ac ON ac.id = cr.code_id
+            WHERE cr.user_id = ?
+            ORDER BY cr.redeemed_at DESC
+            """,
+            (current_user["id"],),
+        ) as cursor:
+            rows = await cursor.fetchall()
+
+    redemptions: list[RedemptionHistoryItem] = []
+    for row in rows:
+        value = int(row["points"] if row["value_type"] == "points" else row["days"])
+        redemptions.append(
+            RedemptionHistoryItem(
+                code=row["code"],
+                value_type=row["value_type"],
+                value=value,
+                description=row["description"],
+                redeemed_at=row["redeemed_at"],
+            )
+        )
+
+    return RedemptionHistoryOut(redemptions=redemptions)
 
 
 # ---------------------------------------------------------------------------

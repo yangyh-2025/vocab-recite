@@ -99,6 +99,18 @@ async def _enforce_quota(
     return None
 
 
+def _plural_equals_phrase(result_json: dict, phrase: str) -> bool:
+    """Return True when the LLM (or cached) inflections.plural matches the
+    phrase itself, which is almost always a bad result we should discard."""
+    if not isinstance(result_json, dict):
+        return False
+    inflections = result_json.get("inflections") or {}
+    if not isinstance(inflections, dict):
+        return False
+    plural = (inflections.get("plural") or "").strip().lower()
+    return bool(plural) and plural == phrase.lower()
+
+
 @router.post("")
 async def lookup_endpoint(
     request: Request,
@@ -109,26 +121,29 @@ async def lookup_endpoint(
     if not phrase:
         raise HTTPException(status_code=400, detail="查询内容不能为空")
 
-    user_id = await _enforce_quota(request, user)
-
-    # Check cache first.
+    # Check cache first — cache hits MUST NOT consume quota.
     async with get_db() as db:
         async with db.execute(
             "SELECT result FROM lookup_cache WHERE phrase = ?", (phrase,)
         ) as cursor:
             row = await cursor.fetchone()
-            if row and row["result"]:
+    if row and row["result"]:
+        try:
+            cached = json.loads(row["result"])
+        except json.JSONDecodeError:
+            cached = None
+        if cached is not None:
+            if _plural_equals_phrase(cached, phrase):
+                logger.warning(
+                    "Stale cache for %s has plural==phrase; refetching", phrase
+                )
+            else:
                 logger.info(f"Cache hit for phrase: {phrase}")
-                try:
-                    cached = json.loads(row["result"])
-                    if user_id is not None:
-                        await _bump_user_lookup_count(user_id)
-                        await _safe_auto_check(user_id)
-                    return cached
-                except json.JSONDecodeError:
-                    pass
+                return cached
 
-    # Call LLM.
+    # Cache miss (or stale) — now enforce quota and call the LLM.
+    user_id = await _enforce_quota(request, user)
+
     try:
         result_text = await lookup_word(phrase)
     except Exception as e:
@@ -142,14 +157,22 @@ async def lookup_endpoint(
         logger.error(f"LLM返回非JSON: {result_text}")
         raise HTTPException(status_code=502, detail="LLM返回格式错误")
 
+    inflections = result_json.get("inflections") or {}
+    plural = (inflections.get("plural") or "").strip().lower()
+    if plural and plural == phrase.lower():
+        logger.warning("LLM returned plural==phrase for %s; clearing", phrase)
+        inflections["plural"] = ""
+        result_json["inflections"] = inflections
+
     # Save to cache (preserve existing audio_data if any).
+    cache_payload = json.dumps(result_json, ensure_ascii=False)
     async with get_db() as db:
         await db.execute(
             """INSERT OR REPLACE INTO lookup_cache (phrase, result, audio_data)
                VALUES (?, ?,
                  COALESCE((SELECT audio_data FROM lookup_cache WHERE phrase = ?), NULL)
                )""",
-            (phrase, result_text, phrase),
+            (phrase, cache_payload, phrase),
         )
         await db.commit()
 
@@ -170,29 +193,27 @@ async def lookup_tts(
     if not text:
         raise HTTPException(status_code=400, detail="查询内容不能为空")
 
-    user_id = await _enforce_quota(request, user)
-
-    # Check cache first.
+    # Check cache first — cache hits MUST NOT consume quota.
     async with get_db() as db:
         async with db.execute(
             "SELECT audio_data FROM lookup_cache WHERE phrase = ? AND audio_data IS NOT NULL",
             (text,),
         ) as cursor:
             row = await cursor.fetchone()
-            if row and row["audio_data"]:
-                logger.info(f"TTS cache hit for phrase: {text}")
-                audio_bytes = row["audio_data"]
-                if user_id is not None:
-                    await _bump_user_lookup_count(user_id)
-                    await _safe_auto_check(user_id)
-                return StreamingResponse(
-                    io.BytesIO(audio_bytes),
-                    media_type="audio/wav",
-                    headers={
-                        "Content-Disposition": f"inline; filename=lookup_{text}.wav",
-                        "Content-Length": str(len(audio_bytes)),
-                    },
-                )
+    if row and row["audio_data"]:
+        logger.info(f"TTS cache hit for phrase: {text}")
+        audio_bytes = row["audio_data"]
+        return StreamingResponse(
+            io.BytesIO(audio_bytes),
+            media_type="audio/wav",
+            headers={
+                "Content-Disposition": f"inline; filename=lookup_{text}.wav",
+                "Content-Length": str(len(audio_bytes)),
+            },
+        )
+
+    # Cache miss — enforce quota and generate.
+    user_id = await _enforce_quota(request, user)
 
     try:
         audio_bytes = await generate_tts_audio(text)
@@ -251,27 +272,27 @@ async def lookup_tts_text(
     if len(key) > _TTS_TEXT_MAX_LEN:
         raise HTTPException(status_code=400, detail="文本过长")
 
-    user_id = await _enforce_quota(request, user)
-
+    # Check cache first — cache hits MUST NOT consume quota.
     async with get_db() as db:
         async with db.execute(
             "SELECT audio_data FROM tts_audio_cache WHERE text = ?",
             (key,),
         ) as cursor:
             row = await cursor.fetchone()
-            if row and row["audio_data"]:
-                logger.info(f"TTS text cache hit (len={len(key)})")
-                audio_bytes = row["audio_data"]
-                if user_id is not None:
-                    await _bump_user_lookup_count(user_id)
-                return StreamingResponse(
-                    io.BytesIO(audio_bytes),
-                    media_type="audio/wav",
-                    headers={
-                        "Content-Disposition": "inline; filename=tts.wav",
-                        "Content-Length": str(len(audio_bytes)),
-                    },
-                )
+    if row and row["audio_data"]:
+        logger.info(f"TTS text cache hit (len={len(key)})")
+        audio_bytes = row["audio_data"]
+        return StreamingResponse(
+            io.BytesIO(audio_bytes),
+            media_type="audio/wav",
+            headers={
+                "Content-Disposition": "inline; filename=tts.wav",
+                "Content-Length": str(len(audio_bytes)),
+            },
+        )
+
+    # Cache miss — enforce quota and generate.
+    user_id = await _enforce_quota(request, user)
 
     try:
         audio_bytes = await generate_tts_audio(text)

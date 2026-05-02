@@ -65,6 +65,7 @@ class ArticleOut(BaseModel):
     theme: str
     word_count: int
     tts_voice: Optional[str]
+    audio_pending: bool = False
     created_at: str
 
 
@@ -178,6 +179,7 @@ class ChangePasswordRequest(BaseModel):
 
 class RecoverPasswordRequest(BaseModel):
     email: EmailStr
+    phone: str = Field(min_length=11, max_length=20)
     captcha_session: str
     captcha_code: str
     code: str = Field(min_length=4, max_length=10)
@@ -277,8 +279,8 @@ class TaskListOut(BaseModel):
 class CalendarDayItem(BaseModel):
     date: str
     checked: bool
-    days_granted: int = 0
-    is_milestone: bool = False
+    points_granted: int = 0
+    is_streak_bonus: bool = False
     is_today: bool = False
     is_future: bool = False
 
@@ -289,17 +291,17 @@ class CheckinCalendarOut(BaseModel):
     days: List[CalendarDayItem]
     current_streak: int = 0
     checked_in_today: bool = False
-    today_reward_days: int = 0
-    next_milestone: Optional[int] = None
-    days_to_next: Optional[int] = None
+    today_reward_points: int = 0
+    next_streak_bonus: Optional[int] = None
+    days_to_next_bonus: Optional[int] = None
 
 
 class CheckinResponse(BaseModel):
     success: bool
     streak_day: int
-    days_granted: int
+    points_granted: int
     message: str
-    next_milestone: Optional[int] = None
+    next_streak_bonus: Optional[int] = None
 
 
 class RedeemCodeRequest(BaseModel):
@@ -324,6 +326,18 @@ class RedeemCodePreviewResponse(BaseModel):
     description: Optional[str] = None
     valid: bool
     reason: Optional[str] = None
+
+
+class RedemptionHistoryItem(BaseModel):
+    code: str
+    value_type: str  # 'days' or 'points'
+    value: int
+    description: Optional[str] = None
+    redeemed_at: str
+
+
+class RedemptionHistoryOut(BaseModel):
+    redemptions: List[RedemptionHistoryItem]
 
 
 class PlanInfo(BaseModel):
@@ -385,12 +399,34 @@ class AdminEmailSettingsView(BaseModel):
     smtp_user: str = ""
     smtp_password_set: bool = False
     smtp_from: str = ""
-    smtp_from_name: str = "文章背词"
+    smtp_from_name: str = "文中背单词"
     smtp_use_tls: bool = True
 
 
 class AdminEmailTest(BaseModel):
     to: EmailStr
+
+
+class AdminMarketingEmailRequest(BaseModel):
+    subject: str = Field(min_length=1, max_length=200)
+    html_body: str = Field(min_length=1)
+    text_body: Optional[str] = None
+    target: Literal["all", "members", "non_members"] = "all"
+    throttle_ms: int = Field(default=200, ge=0, le=5000)
+
+
+class AdminMarketingPreviewResponse(BaseModel):
+    total_recipients: int
+    target: str
+
+
+class AdminMarketingEmailResponse(BaseModel):
+    total_recipients: int
+    sent: int
+    failed: int
+    skipped: int
+    failed_emails: List[str] = []
+    duration_seconds: float
 
 
 # Admin: Captcha
@@ -543,6 +579,11 @@ class StudyPlanCreate(BaseModel):
     book_id: int
     total_days: int = Field(default=100, ge=1, le=3650)
     words_per_day: int = Field(default=20, ge=20, le=500)
+
+
+class StudyPlanUpdate(BaseModel):
+    total_days: int = Field(ge=1, le=3650)
+    words_per_day: int = Field(ge=20, le=500)
 
 
 class StudyPlanOut(BaseModel):

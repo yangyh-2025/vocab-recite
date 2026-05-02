@@ -44,8 +44,8 @@ interface TasksResponse {
 interface CalendarDay {
   date: string
   checked: boolean
-  days_granted: number
-  is_milestone: boolean
+  points_granted: number
+  is_streak_bonus: boolean
   is_today: boolean
   is_future: boolean
 }
@@ -56,17 +56,17 @@ interface CheckinCalendar {
   days: CalendarDay[]
   current_streak: number
   checked_in_today: boolean
-  today_reward_days: number
-  next_milestone: number | null
-  days_to_next: number | null
+  today_reward_points: number
+  next_streak_bonus: number | null
+  days_to_next_bonus: number | null
 }
 
 interface CheckinResponse {
   success: boolean
   streak_day: number
-  days_granted: number
+  points_granted: number
   message: string
-  next_milestone?: number
+  next_streak_bonus?: number
 }
 
 interface ClaimResponse {
@@ -153,7 +153,7 @@ export default function PointsCenter() {
     setCheckinLoading(true)
     try {
       const res = await api.post<CheckinResponse>('/api/membership/checkin')
-      message.success(res.data.message || `签到成功，获得 ${res.data.days_granted} 天`)
+      message.success(res.data.message || `签到成功，获得 ${res.data.points_granted} 积分`)
       await Promise.all([fetchAll(), auth.refresh()])
     } catch (err: any) {
       message.error(err?.response?.data?.detail || err?.message || '签到失败')

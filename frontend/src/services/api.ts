@@ -56,10 +56,24 @@ export const articleApi = {
 
 export const lookupApi = {
   lookup: (phrase: string) => api.post('/lookup', { phrase }),
+  // Deprecated: HTML <audio> elements built from these URLs do NOT carry the
+  // axios Authorization header, which makes the request fall into the guest
+  // quota path and produces 429s for logged-in users. Prefer fetchAudioBlob /
+  // fetchTextAudioBlob below + URL.createObjectURL on the returned Blob.
   getAudioUrl: (phrase: string) =>
     `/api/lookup/tts?phrase=${encodeURIComponent(phrase)}`,
   getTextAudioUrl: (text: string) =>
     `/api/lookup/tts/text?text=${encodeURIComponent(text)}`,
+  fetchAudioBlob: (phrase: string) =>
+    api.get<Blob>('/lookup/tts', {
+      params: { phrase },
+      responseType: 'blob',
+    }),
+  fetchTextAudioBlob: (text: string) =>
+    api.get<Blob>('/lookup/tts/text', {
+      params: { text },
+      responseType: 'blob',
+    }),
 }
 
 export const settingsApi = {

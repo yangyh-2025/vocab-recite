@@ -5,6 +5,10 @@ import { ArrowLeftOutlined, CloseOutlined, SoundOutlined } from '@ant-design/ico
 import FlipCard from '../components/FlipCard'
 import WordDetailCard from '../components/WordDetailCard'
 import { lookupApi, studyApi } from '../services/api'
+import {
+  playWordAudio as cachedPlayWordAudio,
+  playTextAudio as cachedPlayTextAudio,
+} from '../services/audioCache'
 import { useAuth } from '../contexts/AuthContext'
 import type { LookupResult, StudyCard, StudyQueue } from '../types'
 
@@ -81,23 +85,11 @@ function saveCounter(userId: string | number, data: CounterMap) {
 
 function playAudio(word: string) {
   if (!word) return
-  try {
-    const audio = new Audio(lookupApi.getAudioUrl(word))
-    audio.play().catch(() => {})
-  } catch {
-    /* ignore */
-  }
+  void cachedPlayWordAudio(word)
 }
 
 function playTextAudio(text: string) {
-  const trimmed = text.trim()
-  if (!trimmed) return
-  try {
-    const audio = new Audio(lookupApi.getTextAudioUrl(trimmed))
-    audio.play().catch(() => {})
-  } catch {
-    /* ignore */
-  }
+  void cachedPlayTextAudio(text)
 }
 
 // ---------------------------------------------------------------------------

@@ -1,7 +1,10 @@
 import { Typography } from 'antd'
 import { SoundOutlined } from '@ant-design/icons'
 import type { LookupResult } from '../types'
-import { lookupApi } from '../services/api'
+import {
+  playWordAudio as cachedPlayWordAudio,
+  playTextAudio as cachedPlayTextAudio,
+} from '../services/audioCache'
 
 const { Text } = Typography
 
@@ -66,16 +69,12 @@ export default function WordDetailCard({
   const word = result.phrase
 
   const playTextAudio = (text: string) => {
-    const trimmed = text.trim()
-    if (!trimmed) return
-    const audio = new Audio(lookupApi.getTextAudioUrl(trimmed))
-    audio.play().catch(() => {})
+    void cachedPlayTextAudio(text)
   }
 
   const playWordAudio = () => {
     if (!word) return
-    const audio = new Audio(lookupApi.getAudioUrl(word))
-    audio.play().catch(() => {})
+    void cachedPlayWordAudio(word)
   }
 
   const inflectionEntries = result.inflections

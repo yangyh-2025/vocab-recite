@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Card,
@@ -7,11 +7,14 @@ import {
   Select,
   Button,
   message,
+  Modal,
+  List,
   Tag,
   Typography,
   Space,
   Progress,
   Popconfirm,
+  Spin,
 } from 'antd'
 import {
   CrownOutlined,
@@ -21,11 +24,15 @@ import {
   RightOutlined,
   SafetyOutlined,
   SwapOutlined,
+  EditOutlined,
 } from '@ant-design/icons'
 import { api, UserSelf } from '../lib/api'
 import { useAuth } from '../contexts/AuthContext'
 import { studyApi } from '../services/api'
-import type { StudyProgress } from '../types'
+import type { StudyPlan, StudyProgress, WordBook } from '../types'
+
+const DEFAULT_TOTAL_DAYS = 100
+const DEFAULT_WORDS_PER_DAY = 30
 
 const { Title } = Typography
 
@@ -82,13 +89,19 @@ export default function Profile() {
     }
   }, [user, form])
 
+  const refreshProgress = useCallback(async () => {
+    try {
+      const res = await studyApi.getProgress()
+      setProgress(res.data)
+    } catch {
+      setProgress(null)
+    }
+  }, [])
+
   useEffect(() => {
     if (!user) return
-    studyApi
-      .getProgress()
-      .then((res) => setProgress(res.data))
-      .catch(() => setProgress(null))
-  }, [user])
+    refreshProgress()
+  }, [user, refreshProgress])
 
   const handleSave = async (values: ProfileFormValues) => {
     setSaving(true)
@@ -203,7 +216,7 @@ export default function Profile() {
         progress={progress}
         onGo={() => navigate('/study')}
         onAbandon={handleAbandon}
-        onChangeBook={() => navigate('/study')}
+        onRefresh={refreshProgress}
       />
 
       {/* Profile form */}
@@ -328,19 +341,103 @@ export default function Profile() {
   )
 }
 
-// ===================== Study progress (unchanged) =====================
+// ===================== Study progress =====================
 
 interface StudyProgressCardProps {
   progress: StudyProgress | null
   onGo: () => void
   onAbandon?: () => void
-  onChangeBook?: () => void
+  onRefresh?: () => Promise<void> | void
 }
 
-function StudyProgressCard({ progress, onGo, onAbandon, onChangeBook }: StudyProgressCardProps) {
+function StudyProgressCard({ progress, onGo, onAbandon, onRefresh }: StudyProgressCardProps) {
+  const plan: StudyPlan | null = progress?.plan ?? null
+
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [books, setBooks] = useState<WordBook[]>([])
+  const [booksLoading, setBooksLoading] = useState(false)
+  const [switchingBookId, setSwitchingBookId] = useState<number | null>(null)
+  const [editModalOpen, setEditModalOpen] = useState(false)
+  const [editLoading, setEditLoading] = useState(false)
+  const [editTotalDays, setEditTotalDays] = useState<number>(plan?.total_days || DEFAULT_TOTAL_DAYS)
+  const [editWordsPerDay, setEditWordsPerDay] = useState<number>(plan?.words_per_day || DEFAULT_WORDS_PER_DAY)
+
+  useEffect(() => {
+    if (editModalOpen) {
+      setEditTotalDays(plan?.total_days || DEFAULT_TOTAL_DAYS)
+      setEditWordsPerDay(plan?.words_per_day || DEFAULT_WORDS_PER_DAY)
+    }
+  }, [editModalOpen, plan])
+
+  const openPicker = useCallback(async () => {
+    setPickerOpen(true)
+    setBooksLoading(true)
+    try {
+      const res = await studyApi.listBooks()
+      setBooks(res.data)
+    } catch {
+      message.error('加载词书失败')
+    } finally {
+      setBooksLoading(false)
+    }
+  }, [])
+
+  const closePicker = () => {
+    if (switchingBookId !== null) return
+    setPickerOpen(false)
+  }
+
+  const handlePickBook = async (book: WordBook) => {
+    if (switchingBookId !== null) return
+    const totalDays = plan?.total_days || DEFAULT_TOTAL_DAYS
+    const wordsPerDay = plan?.words_per_day || DEFAULT_WORDS_PER_DAY
+    setSwitchingBookId(book.id)
+    try {
+      await studyApi.createPlan({
+        book_id: book.id,
+        total_days: totalDays,
+        words_per_day: wordsPerDay,
+      })
+      message.success(`已切换到《${book.name}》`)
+      setPickerOpen(false)
+      if (onRefresh) await onRefresh()
+    } catch (err: unknown) {
+      const detail =
+        typeof err === 'object' && err !== null && 'response' in err
+          ? (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
+          : undefined
+      message.error(detail || '切换词书失败')
+    } finally {
+      setSwitchingBookId(null)
+    }
+  }
+
+  const handleEditPlan = async () => {
+    if (!plan) return
+    setEditLoading(true)
+    try {
+      await studyApi.createPlan({
+        book_id: plan.book_id,
+        total_days: editTotalDays,
+        words_per_day: editWordsPerDay,
+      })
+      message.success('计划已更新')
+      setEditModalOpen(false)
+      if (onRefresh) await onRefresh()
+    } catch (err: unknown) {
+      const detail =
+        typeof err === 'object' && err !== null && 'response' in err
+          ? (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
+          : undefined
+      message.error(detail || '更新计划失败')
+    } finally {
+      setEditLoading(false)
+    }
+  }
+
   if (!progress) return null
 
-  const { plan, stats, recent_sessions } = progress
+  const { stats, recent_sessions } = progress
   const target = stats.target_today || (plan ? plan.words_per_day : 0)
   const todayPercent =
     target > 0 ? Math.min(100, Math.round((stats.studied_today / target) * 100)) : 0
@@ -455,49 +552,149 @@ function StudyProgressCard({ progress, onGo, onAbandon, onChangeBook }: StudyPro
           )}
 
           <div className="mt-4 flex flex-wrap gap-2 border-t border-[rgba(0,0,0,0.04)] pt-4">
-            {plan ? (
-              <>
-                {onChangeBook && (
-                  <Button
-                    size="small"
-                    icon={<SwapOutlined />}
-                    onClick={onChangeBook}
-                    className="rounded-lg"
-                  >
-                    更换词书
-                  </Button>
-                )}
-                {onAbandon && (
-                  <Popconfirm
-                    title="放弃当前计划？"
-                    description="放弃后将清空当前学习进度，不可恢复。"
-                    onConfirm={onAbandon}
-                    okText="确认放弃"
-                    cancelText="取消"
-                  >
-                    <Button
-                      size="small"
-                      danger
-                      className="rounded-lg"
-                    >
-                      放弃计划
-                    </Button>
-                  </Popconfirm>
-                )}
-              </>
-            ) : (
-              <Button
-                size="small"
-                type="primary"
-                onClick={onGo}
-                className="rounded-lg"
+            <Button
+              size="small"
+              icon={<SwapOutlined />}
+              onClick={openPicker}
+              className="rounded-lg"
+            >
+              更换词书
+            </Button>
+            <Button
+              size="small"
+              icon={<EditOutlined />}
+              onClick={() => setEditModalOpen(true)}
+              className="rounded-lg"
+            >
+              修改计划
+            </Button>
+            {onAbandon && (
+              <Popconfirm
+                title="放弃当前计划？"
+                description="放弃后将清空当前学习进度，不可恢复。"
+                onConfirm={onAbandon}
+                okText="确认放弃"
+                cancelText="取消"
               >
-                去创建学习计划
-              </Button>
+                <Button
+                  size="small"
+                  danger
+                  className="rounded-lg"
+                >
+                  放弃计划
+                </Button>
+              </Popconfirm>
             )}
           </div>
         </>
       )}
+
+      {!plan && (
+        <div className="mt-4 flex flex-wrap gap-2 border-t border-[rgba(0,0,0,0.04)] pt-4">
+          <Button
+            size="small"
+            type="primary"
+            onClick={openPicker}
+            className="rounded-lg"
+          >
+            选择词书
+          </Button>
+        </div>
+      )}
+
+      <Modal
+        title={plan ? '更换词书' : '选择词书'}
+        open={pickerOpen}
+        onCancel={closePicker}
+        footer={null}
+        destroyOnClose
+        maskClosable={switchingBookId === null}
+      >
+        {booksLoading ? (
+          <div className="flex justify-center py-10">
+            <Spin />
+          </div>
+        ) : books.length === 0 ? (
+          <div className="py-8 text-center text-sm text-[var(--apple-text-secondary)]">
+            暂无可用词书
+          </div>
+        ) : (
+          <List
+            dataSource={books}
+            renderItem={(book) => {
+              const isCurrent = plan?.book_id === book.id
+              return (
+                <List.Item
+                  actions={[
+                    <Button
+                      key="select"
+                      type={isCurrent ? 'default' : 'primary'}
+                      size="small"
+                      disabled={isCurrent || switchingBookId !== null}
+                      loading={switchingBookId === book.id}
+                      onClick={() => handlePickBook(book)}
+                      className="rounded-lg"
+                    >
+                      {isCurrent ? '当前词书' : '选择'}
+                    </Button>,
+                  ]}
+                >
+                  <List.Item.Meta
+                    avatar={
+                      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#F5F5F7] text-2xl">
+                        {book.cover_emoji || '📘'}
+                      </span>
+                    }
+                    title={
+                      <span className="text-[15px] font-semibold text-[var(--apple-text)]">
+                        {book.name}
+                      </span>
+                    }
+                    description={
+                      <span className="text-xs text-[var(--apple-text-secondary)]">
+                        {book.word_count} 词
+                        {book.description ? ` · ${book.description}` : ''}
+                      </span>
+                    }
+                  />
+                </List.Item>
+              )
+            }}
+          />
+        )}
+      </Modal>
+
+      <Modal
+        title="修改计划"
+        open={editModalOpen}
+        onCancel={() => setEditModalOpen(false)}
+        onOk={handleEditPlan}
+        confirmLoading={editLoading}
+        destroyOnClose
+      >
+        <div className="space-y-4 py-2">
+          <div>
+            <label className="mb-1 block text-sm text-[var(--apple-text)]">学习天数</label>
+            <Input
+              type="number"
+              min={1}
+              max={3650}
+              value={editTotalDays}
+              onChange={(e) => setEditTotalDays(Number(e.target.value))}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-sm text-[var(--apple-text)]">每日单词数</label>
+            <Input
+              type="number"
+              min={20}
+              max={500}
+              value={editWordsPerDay}
+              onChange={(e) => setEditWordsPerDay(Number(e.target.value))}
+            />
+          </div>
+        </div>
+      </Modal>
     </Card>
   )
 }

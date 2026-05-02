@@ -28,6 +28,7 @@ from models import (
     StudyCardOut,
     StudyPlanCreate,
     StudyPlanOut,
+    StudyPlanUpdate,
     StudyProgressOut,
     StudyQueueOut,
     StudySessionOut,
@@ -189,6 +190,34 @@ async def create_plan(
     return _plan_to_model(plan)
 
 
+@router.put("/plan", response_model=StudyPlanOut)
+async def update_plan(
+    body: StudyPlanUpdate,
+    user: dict = Depends(get_current_user),
+) -> StudyPlanOut:
+    user_id = int(user["id"])
+
+    plan = await _load_active_plan(user_id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="当前没有学习计划")
+
+    async with get_db() as db:
+        await db.execute(
+            """
+            UPDATE user_study_plans
+            SET total_days = ?, words_per_day = ?
+            WHERE id = ?
+            """,
+            (body.total_days, body.words_per_day, plan["id"]),
+        )
+        await db.commit()
+
+    updated = await _load_active_plan(user_id)
+    if not updated:
+        raise HTTPException(status_code=500, detail="计划更新失败")
+    return _plan_to_model(updated)
+
+
 async def _provision_cards_for_plan(
     db,
     user_id: int,
@@ -275,18 +304,6 @@ def _row_to_card(row: dict) -> StudyCardOut:
     )
 
 
-async def _today_session_count(db, user_id: int, today: str) -> int:
-    async with db.execute(
-        """
-        SELECT COUNT(*) AS c FROM user_study_cards
-        WHERE user_id = ? AND DATE(last_reviewed_at) = ?
-        """,
-        (user_id, today),
-    ) as cur:
-        row = await cur.fetchone()
-    return int(row["c"]) if row else 0
-
-
 @router.get("/queue", response_model=StudyQueueOut)
 async def get_queue(user: dict = Depends(get_current_user)) -> StudyQueueOut:
     user_id = int(user["id"])
@@ -324,24 +341,34 @@ async def get_queue(user: dict = Depends(get_current_user)) -> StudyQueueOut:
             ) as cur:
                 review_rows = list(await cur.fetchall())
 
-            # Today's new-card batch — based on session count for today,
-            # so the user can resume mid-day.
-            done_today = await _today_session_count(db, user_id, today)
-            remaining_new = max(0, target_today - done_today)
-            if remaining_new > 0:
-                async with db.execute(
-                    """
-                    SELECT id, word, status, ease_factor, interval_days,
-                           repetitions, last_rating, next_due_date
-                    FROM user_study_cards
-                    WHERE user_id = ? AND plan_id = ? AND status = 0
-                    ORDER BY scheduled_day, id
-                    LIMIT ?
-                    """,
-                    (user_id, plan_id, remaining_new),
-                ) as cur:
-                    new_rows = list(await cur.fetchall())
-            completed_today = done_today
+            # New cards: fixed daily quota, independent of review progress.
+            # Unfinished new cards remain status=0 and are naturally re-picked
+            # tomorrow; they don't accumulate extra quota.
+            new_limit = target_today
+            async with db.execute(
+                """
+                SELECT id, word, status, ease_factor, interval_days,
+                       repetitions, last_rating, next_due_date
+                FROM user_study_cards
+                WHERE user_id = ? AND plan_id = ? AND status = 0
+                ORDER BY scheduled_day, id
+                LIMIT ?
+                """,
+                (user_id, plan_id, new_limit),
+            ) as cur:
+                new_rows = list(await cur.fetchall())
+
+            # completed_today = new words learned today (not review cards)
+            async with db.execute(
+                """
+                SELECT COALESCE(new_count, 0) AS c
+                FROM user_study_sessions
+                WHERE user_id = ? AND session_date = ?
+                """,
+                (user_id, today),
+            ) as cur:
+                session_row = await cur.fetchone()
+            completed_today = int(session_row["c"]) if session_row else 0
         else:
             completed_today = 0
 

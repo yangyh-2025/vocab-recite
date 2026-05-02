@@ -1,4 +1,4 @@
-"""3-tier task system for the 文章背词 backend.
+"""3-tier task system for the 文中背单词 backend.
 
 Tasks are split into three categories:
   - newbie  : period='once', completed once per user
