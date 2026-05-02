@@ -15,7 +15,7 @@ from services.llm import (
     process_tts_text,
     translate_article,
 )
-from services.tasks import auto_check_and_grant
+from services.tasks import auto_check_and_claim
 from services.tts import generate_tts_audio
 
 logger = logging.getLogger(__name__)
@@ -24,9 +24,9 @@ router = APIRouter(prefix="/api/articles", tags=["articles"])
 
 async def _safe_auto_check(user_id: int) -> None:
     try:
-        await auto_check_and_grant(user_id)
+        await auto_check_and_claim(user_id)
     except Exception as exc:
-        logger.warning("auto_check_and_grant failed for user=%s: %s", user_id, exc)
+        logger.warning("auto_check_and_claim failed for user=%s: %s", user_id, exc)
 
 
 def _audio_path_for(article_id: int) -> str:
@@ -149,6 +149,12 @@ async def generate_article_endpoint(
         logger.error(f"音频文件写入失败 article_id={article_id}: {e}")
         raise HTTPException(status_code=500, detail=f"音频文件写入失败: {str(e)}")
 
+    try:
+        from services import daily_stats
+        await daily_stats.incr_stat(user_id, "article_generated")
+    except Exception as exc:
+        logger.warning("daily_stats article_generated hook failed: %s", exc)
+
     await _safe_auto_check(user_id)
 
     return {"id": article_id, "title": title}
@@ -251,3 +257,30 @@ async def get_audio(article_id: int, user: dict = Depends(get_current_user)):
         filename=f"article_{article_id}.wav",
         headers={"Content-Disposition": f"inline; filename=article_{article_id}.wav"},
     )
+
+
+@router.post("/{article_id}/track-read")
+async def track_read(article_id: int, user: dict = Depends(get_current_user)):
+    user_id = user["id"]
+    async with get_db() as db:
+        async with db.execute(
+            "SELECT user_id FROM user_articles WHERE id = ?",
+            (article_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="文章不存在")
+    if int(row["user_id"]) != int(user_id):
+        raise HTTPException(status_code=403, detail="无权访问")
+
+    from services import daily_stats
+    if await daily_stats.already_incremented_today(user_id, "article_read"):
+        return {"tracked": False, "reason": "already_today"}
+
+    try:
+        await daily_stats.incr_stat(user_id, "article_read")
+    except Exception as exc:
+        logger.warning("daily_stats article_read hook failed: %s", exc)
+        return {"tracked": False, "reason": "error"}
+
+    return {"tracked": True}

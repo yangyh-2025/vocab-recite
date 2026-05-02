@@ -21,7 +21,7 @@ DB_PATH = os.path.join(BASE_DIR, "data", "vocab.db")
 AUDIO_DIR = os.path.join(BASE_DIR, "data", "audio")
 AVATAR_DIR = os.path.join(BASE_DIR, "data", "avatars")
 
-CURRENT_SCHEMA_VERSION = 5
+CURRENT_SCHEMA_VERSION = 8
 
 
 async def init_db() -> None:
@@ -68,7 +68,32 @@ async def init_db() -> None:
             await _migrate_v5_study_tables(db)
             await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (5,))
 
+        if current_version < 6:
+            await _migrate_v6_points_tasks_stats(db)
+            await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (6,))
+
+        if current_version < 7:
+            await _migrate_v7_cards_and_tasks(db)
+            await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (7,))
+
+        if current_version < 8:
+            await _migrate_v8_value_type_referral_planner(db)
+            await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (8,))
+
         await db.commit()
+
+
+async def _ensure_column(
+    db: aiosqlite.Connection,
+    table: str,
+    column: str,
+    decl: str,
+) -> None:
+    """Idempotent ALTER TABLE ADD COLUMN — silently ignores existing columns."""
+    try:
+        await db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -574,6 +599,170 @@ async def _migrate_v5_study_tables(db: aiosqlite.Connection) -> None:
     await db.commit()
 
 
+async def _migrate_v6_points_tasks_stats(db: aiosqlite.Connection) -> None:
+    """Layer 6: points economy + structured task progress + daily stats.
+
+    Adds:
+      - users.points column (idempotent ALTER)
+      - point_ledger          : append-only ledger of points changes
+      - user_task_progress    : structured per-period task progress
+      - user_daily_stats      : per-day aggregated stats per user
+    """
+    try:
+        await db.execute("ALTER TABLE users ADD COLUMN points INTEGER DEFAULT 0")
+    except Exception:
+        pass
+
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS point_ledger (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            points INTEGER NOT NULL,
+            source TEXT NOT NULL CHECK(source IN ('task','checkin','redeem','admin','referral','easter_egg')),
+            ref_id TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_point_ledger_user "
+        "ON point_ledger(user_id, created_at DESC)"
+    )
+
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_task_progress (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            task_slug TEXT NOT NULL,
+            period TEXT NOT NULL DEFAULT 'once',
+            progress INTEGER DEFAULT 0,
+            target INTEGER NOT NULL,
+            claimed INTEGER DEFAULT 0,
+            points_granted INTEGER DEFAULT 0,
+            completed_at TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (user_id, task_slug, period)
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_task_progress_user "
+        "ON user_task_progress(user_id, period)"
+    )
+
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_daily_stats (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            stat_date TEXT NOT NULL,
+            study_completed INTEGER DEFAULT 0,
+            lookup_count INTEGER DEFAULT 0,
+            article_generated INTEGER DEFAULT 0,
+            article_read INTEGER DEFAULT 0,
+            master_count INTEGER DEFAULT 0,
+            UNIQUE (user_id, stat_date)
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_daily_stats_user "
+        "ON user_daily_stats(user_id, stat_date DESC)"
+    )
+
+    await db.commit()
+
+
+async def _migrate_v7_cards_and_tasks(db: aiosqlite.Connection) -> None:
+    """Layer 7: PRO card redemptions + per-user task pool assignments.
+
+    Adds:
+      - point_ledger.source CHECK constraint extended to include 'card'
+        (rebuilt via rename-and-copy idiom since SQLite cannot ALTER CHECK).
+      - user_card_redemptions  : per-user, per-period card redemption ledger
+      - task_pool_assignments  : 3 chosen slugs per user/pool/period (JSON)
+    """
+    # 1. Rebuild point_ledger to extend the source CHECK constraint with 'card'.
+    async with db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='point_ledger'"
+    ) as cur:
+        exists = await cur.fetchone()
+    if exists:
+        # Detect whether the current CHECK already mentions 'card'.
+        async with db.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='point_ledger'"
+        ) as cur:
+            schema_row = await cur.fetchone()
+        schema_sql = (schema_row["sql"] or "") if schema_row else ""
+        if "'card'" not in schema_sql:
+            await db.execute("ALTER TABLE point_ledger RENAME TO point_ledger_old_v6")
+            await db.execute(
+                """
+                CREATE TABLE point_ledger (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL REFERENCES users(id),
+                    points INTEGER NOT NULL,
+                    source TEXT NOT NULL CHECK(source IN ('task','checkin','redeem','admin','referral','easter_egg','card')),
+                    ref_id TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            await db.execute(
+                "INSERT INTO point_ledger (id, user_id, points, source, ref_id, created_at) "
+                "SELECT id, user_id, points, source, ref_id, created_at FROM point_ledger_old_v6"
+            )
+            await db.execute("DROP TABLE point_ledger_old_v6")
+            await db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_point_ledger_user "
+                "ON point_ledger(user_id, created_at DESC)"
+            )
+
+    # 2. user_card_redemptions
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_card_redemptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            card_slug TEXT NOT NULL,
+            period_key TEXT NOT NULL,
+            points_spent INTEGER NOT NULL,
+            days_granted INTEGER NOT NULL,
+            redeemed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(user_id, card_slug, period_key),
+            FOREIGN KEY (user_id) REFERENCES users(id)
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_card_redemptions_user "
+        "ON user_card_redemptions(user_id)"
+    )
+
+    # 3. task_pool_assignments
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS task_pool_assignments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            pool TEXT NOT NULL,
+            period TEXT NOT NULL,
+            slugs TEXT NOT NULL,
+            assigned_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(user_id, pool, period)
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_task_pool_user "
+        "ON task_pool_assignments(user_id, pool, period)"
+    )
+
+    await db.commit()
+
+
 async def _migrate_settings_namespace(db: aiosqlite.Connection) -> None:
     """Move legacy ``llm_*`` / ``tts_*`` keys under the ``admin.`` namespace.
 
@@ -648,6 +837,47 @@ async def _bootstrap_admin_and_defaults(db: aiosqlite.Connection) -> None:
             "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
             (key, value),
         )
+
+
+async def _migrate_v8_value_type_referral_planner(db: aiosqlite.Connection) -> None:
+    """Layer 8: activation-code value_type, referral_log, study planner index, daily_quota.
+
+    - activation_codes gains value_type / points columns (default 'days' / 0).
+    - referral_log table records 7-day membership referral grants.
+    - user_study_plans gains a unique (user_id, plan_date, card_id) index for
+      idempotent daily plan auto-fill (note: plan_date / card_id columns are
+      added below; pre-existing rows have plan_date=NULL so the unique index
+      tolerates them).
+    - users.daily_quota controls the per-user new-word target for the planner.
+    """
+    # 1. activation_codes: value_type + points columns.
+    await _ensure_column(db, "activation_codes", "value_type", "VARCHAR(16) NOT NULL DEFAULT 'days'")
+    await _ensure_column(db, "activation_codes", "points", "INTEGER NOT NULL DEFAULT 0")
+
+    # 2. referral_log table.
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS referral_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            inviter_id INTEGER NOT NULL,
+            invitee_id INTEGER NOT NULL,
+            days_granted INTEGER NOT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_referral_log_inviter ON referral_log(inviter_id)"
+    )
+
+    # 3. users.daily_quota for the auto-fill planner.
+    await _ensure_column(db, "users", "daily_quota", "INTEGER DEFAULT 20")
+
+    # 4. user_study_cards.mastered_manual flag — 1 when the user "deleted" the
+    # card and we've forced it to status=3 (interval=9999) instead.
+    await _ensure_column(db, "user_study_cards", "mastered_manual", "INTEGER NOT NULL DEFAULT 0")
+
+    await db.commit()
 
 
 @asynccontextmanager

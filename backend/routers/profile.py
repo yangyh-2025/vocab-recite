@@ -58,6 +58,7 @@ def _user_to_self(row: dict, status: Optional[dict] = None) -> UserSelf:
         member_days_left=days_left,
         has_used_trial=bool(row.get("has_used_trial") or 0),
         has_easter_egg_used=bool(row.get("has_easter_egg_used") or 0),
+        points=int(row.get("points") or 0),
         must_change_password=bool(row.get("must_change_password") or 0),
         created_at=str(row.get("created_at")) if row.get("created_at") else None,
     )
@@ -158,9 +159,9 @@ async def update_me(
 
     # Opportunistically grant complete_profile / bind_phone task rewards.
     try:
-        await tasks.auto_check_and_grant(user_id)
+        await tasks.auto_check_and_claim(user_id)
     except Exception as exc:  # pragma: no cover - defensive
-        logger.warning("auto_check_and_grant failed for user=%s: %s", user_id, exc)
+        logger.warning("auto_check_and_claim failed for user=%s: %s", user_id, exc)
 
     return await _build_self_response(user_id)
 

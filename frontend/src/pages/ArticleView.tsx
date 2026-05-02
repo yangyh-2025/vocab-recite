@@ -5,6 +5,7 @@ import { SoundOutlined, PlusOutlined, CheckOutlined } from '@ant-design/icons'
 import { articleApi, lookupApi, wordApi } from '../services/api'
 import type { LookupResult } from '../types'
 import AudioPlayer from '../components/AudioPlayer'
+import { useIsMobile } from '../hooks/useIsMobile'
 
 interface Article {
   id: number
@@ -169,16 +170,9 @@ export default function ArticleView() {
   const [lookupResult, setLookupResult] = useState<LookupResult | null>(null)
   const [wordBankId, setWordBankId] = useState<number | null>(null)
   const [sheetOpen, setSheetOpen] = useState(false)
-  const [isMobile, setIsMobile] = useState(false)
+  const isMobile = useIsMobile()
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  useEffect(() => {
-    const checkMobile = () => setIsMobile(window.innerWidth < 768)
-    checkMobile()
-    window.addEventListener('resize', checkMobile)
-    return () => window.removeEventListener('resize', checkMobile)
-  }, [])
 
   useEffect(() => {
     const controller = new AbortController()

@@ -28,6 +28,16 @@ export const wordApi = {
     })
   },
   delete: (id: number) => api.delete(`/words/${id}`),
+  batchDelete: (ids: number[]) =>
+    api.post('/words/batch-delete', { word_ids: ids }),
+  getByStatus: (
+    status: 'review' | 'new' | 'mastered',
+    page = 1,
+    size = 30,
+  ) =>
+    api.get('/words/by-status', {
+      params: { status, page, size },
+    }),
 }
 
 export const articleApi = {
@@ -88,6 +98,10 @@ export const studyApi = {
     duration_seconds?: number
   }) => api.post('/study/review', data),
   deleteCard: (cardId: number) => api.delete(`/study/cards/${cardId}`),
+  batchMaster: (wordIds: number[]) =>
+    api.post('/study/cards/batch-master', { word_ids: wordIds }),
+  batchReset: (wordIds: number[]) =>
+    api.post('/study/cards/batch-reset', { word_ids: wordIds }),
   getProgress: () => api.get('/study/progress'),
 }
 

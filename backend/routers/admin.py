@@ -512,6 +512,8 @@ async def create_reusable_activation_code(
             max_uses=payload.max_uses,
             description=payload.description,
             created_by=admin["username"],
+            value_type=payload.value_type,
+            points=payload.points,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -524,6 +526,7 @@ async def create_reusable_activation_code(
     if not row:
         raise HTTPException(status_code=500, detail="创建后未能读取激活码")
 
+    keys = row.keys() if hasattr(row, "keys") else []
     return ActivationCodeOut(
         id=row["id"],
         code=row["code"],
@@ -536,6 +539,8 @@ async def create_reusable_activation_code(
         description=row["description"],
         created_at=row["created_at"],
         created_by=row["created_by"],
+        value_type=(row["value_type"] if "value_type" in keys else None) or "days",
+        points=int(row["points"]) if "points" in keys and row["points"] is not None else 0,
     )
 
 
@@ -550,6 +555,8 @@ async def create_activation_code_batch(
             quantity=payload.quantity,
             description=payload.description,
             created_by=admin["username"],
+            value_type=payload.value_type,
+            points=payload.points,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

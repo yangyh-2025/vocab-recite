@@ -17,6 +17,7 @@ from routers import (
     cache,
     lookup,
     membership,
+    points as points_router,
     profile,
     referral,
     settings,
@@ -90,6 +91,7 @@ app.include_router(cache.router)
 app.include_router(auth.router)
 app.include_router(profile.router)
 app.include_router(membership.router)
+app.include_router(points_router.router)
 app.include_router(referral.router)
 app.include_router(study.router)
 app.include_router(admin.router)

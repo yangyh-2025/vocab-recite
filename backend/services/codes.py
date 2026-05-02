@@ -38,6 +38,10 @@ def _normalize_code(code: str) -> str:
 
 
 def _row_to_code_dict(row: aiosqlite.Row) -> dict:
+    # Tolerate pre-v8 rows where value_type / points columns may be missing.
+    keys = row.keys() if hasattr(row, "keys") else []
+    value_type = (row["value_type"] if "value_type" in keys else None) or "days"
+    points = int(row["points"]) if "points" in keys and row["points"] is not None else 0
     return {
         "id": row["id"],
         "code": row["code"],
@@ -50,6 +54,8 @@ def _row_to_code_dict(row: aiosqlite.Row) -> dict:
         "description": row["description"],
         "created_at": row["created_at"],
         "created_by": row["created_by"],
+        "value_type": value_type,
+        "points": points,
     }
 
 
@@ -61,9 +67,8 @@ async def redeem_code(user_id: int, code: str) -> dict:
     """Atomically redeem an activation code for ``user_id``.
 
     The redemption side (uses counter + redemption row) is committed first;
-    granting days is delegated afterwards to ``membership.grant_days``. If
-    the grant call fails the redemption row stays in place and the caller
-    sees the error — admins can repair via ``membership_grants`` ledger.
+    granting the value (days or points) is delegated afterwards. If the grant
+    call fails the redemption row stays in place and the caller sees the error.
     """
     normalized = _normalize_code(code)
     if not normalized:
@@ -85,7 +90,10 @@ async def redeem_code(user_id: int, code: str) -> dict:
                 raise ValueError("激活码已被全部使用")
 
             code_id = row["id"]
-            days = row["days"]
+            days = int(row["days"] or 0)
+            keys = row.keys() if hasattr(row, "keys") else []
+            value_type = (row["value_type"] if "value_type" in keys else None) or "days"
+            points = int(row["points"]) if "points" in keys and row["points"] is not None else 0
 
             # Already used by this user?
             async with db.execute(
@@ -127,25 +135,102 @@ async def redeem_code(user_id: int, code: str) -> dict:
         logger.exception("redeem_code failed for user_id=%s code=%s", user_id, normalized)
         raise ValueError("激活码兑换失败，请稍后重试") from exc
 
-    # Grant membership days in a separate transaction.
-    from services.membership import grant_days  # lazy to avoid circular import
+    # Grant the value in a separate transaction.
+    if value_type == "points":
+        from services.points import grant_points  # lazy import
+        try:
+            new_balance = await grant_points(user_id, points, "redeem", ref_id=normalized)
+        except Exception as exc:
+            logger.exception(
+                "grant_points failed AFTER successful code redemption: user_id=%s code=%s points=%s",
+                user_id, normalized, points,
+            )
+            raise ValueError("积分发放失败，请联系管理员") from exc
 
+        return {
+            "success": True,
+            "value_type": "points",
+            "days_granted": 0,
+            "days": 0,
+            "points": points,
+            "points_balance": new_balance,
+            "new_member_until": None,
+            "message": f"成功兑换 {points} 积分",
+        }
+
+    # Default: 'days' grant
+    from services.membership import grant_days  # lazy to avoid circular import
     try:
         new_member_until = await grant_days(user_id, days, "code", normalized)
     except Exception as exc:
         logger.exception(
             "grant_days failed AFTER successful code redemption: user_id=%s code=%s days=%s",
-            user_id,
-            normalized,
-            days,
+            user_id, normalized, days,
         )
         raise ValueError("会员发放失败，请联系管理员") from exc
 
     return {
         "success": True,
+        "value_type": "days",
         "days_granted": days,
+        "days": days,
+        "points": 0,
         "new_member_until": new_member_until,
         "message": f"成功兑换 {days} 天会员",
+    }
+
+
+async def peek_code(code: str) -> dict:
+    """Read a code's metadata without consuming it. Returns ``valid`` + reason."""
+    normalized = _normalize_code(code)
+    if not normalized:
+        return {
+            "value_type": "days",
+            "days": 0,
+            "points": 0,
+            "description": None,
+            "valid": False,
+            "reason": "请输入激活码",
+        }
+
+    async with get_db() as db:
+        async with db.execute(
+            "SELECT * FROM activation_codes WHERE code = ?",
+            (normalized,),
+        ) as cur:
+            row = await cur.fetchone()
+
+    if row is None:
+        return {
+            "value_type": "days",
+            "days": 0,
+            "points": 0,
+            "description": None,
+            "valid": False,
+            "reason": "激活码不存在",
+        }
+
+    keys = row.keys() if hasattr(row, "keys") else []
+    value_type = (row["value_type"] if "value_type" in keys else None) or "days"
+    days = int(row["days"] or 0)
+    points = int(row["points"]) if "points" in keys and row["points"] is not None else 0
+
+    valid = True
+    reason: Optional[str] = None
+    if not row["active"]:
+        valid = False
+        reason = "激活码已停用"
+    elif row["max_uses"] is not None and row["current_uses"] >= row["max_uses"]:
+        valid = False
+        reason = "激活码已被全部使用"
+
+    return {
+        "value_type": value_type,
+        "days": days,
+        "points": points,
+        "description": row["description"],
+        "valid": valid,
+        "reason": reason,
     }
 
 
@@ -153,19 +238,35 @@ async def redeem_code(user_id: int, code: str) -> dict:
 # Admin: create
 # ---------------------------------------------------------------------------
 
+def _validate_value_kind(value_type: str, days: int, points: int) -> None:
+    if value_type == "days":
+        if days < 1:
+            raise ValueError("有效天数必须大于 0")
+        if points != 0:
+            raise ValueError("天数兑换码不应携带积分")
+    elif value_type == "points":
+        if points < 1:
+            raise ValueError("积分必须大于 0")
+        if days != 0:
+            raise ValueError("积分兑换码不应携带天数")
+    else:
+        raise ValueError("value_type 只能为 'days' 或 'points'")
+
+
 async def create_reusable_code(
     code: str,
     days: int,
     max_uses: Optional[int],
     description: Optional[str],
     created_by: str = "admin",
+    value_type: str = "days",
+    points: int = 0,
 ) -> int:
     """Insert a custom reusable code. Returns the new row id."""
     normalized = _normalize_code(code)
     if not (_CODE_MIN_LEN <= len(normalized) <= _CODE_MAX_LEN):
         raise ValueError(f"激活码长度需在 {_CODE_MIN_LEN}-{_CODE_MAX_LEN} 个字符之间")
-    if days < 1:
-        raise ValueError("有效天数必须大于 0")
+    _validate_value_kind(value_type, days, points)
     if max_uses is not None and max_uses < 1:
         raise ValueError("使用次数上限必须大于 0")
 
@@ -174,10 +275,11 @@ async def create_reusable_code(
             cursor = await db.execute(
                 """
                 INSERT INTO activation_codes
-                    (code, type, days, max_uses, current_uses, active, description, created_by)
-                VALUES (?, 'reusable', ?, ?, 0, 1, ?, ?)
+                    (code, type, days, max_uses, current_uses, active,
+                     description, created_by, value_type, points)
+                VALUES (?, 'reusable', ?, ?, 0, 1, ?, ?, ?, ?)
                 """,
-                (normalized, days, max_uses, description, created_by),
+                (normalized, days, max_uses, description, created_by, value_type, points),
             )
             await db.commit()
             return cursor.lastrowid
@@ -190,12 +292,13 @@ async def create_batch(
     quantity: int,
     description: Optional[str],
     created_by: str = "admin",
+    value_type: str = "days",
+    points: int = 0,
 ) -> dict:
     """Generate ``quantity`` one-time codes in a single batch."""
     if not (1 <= quantity <= _BATCH_MAX):
         raise ValueError(f"数量必须在 1-{_BATCH_MAX} 之间")
-    if days < 1:
-        raise ValueError("有效天数必须大于 0")
+    _validate_value_kind(value_type, days, points)
 
     from services.auth import generate_activation_code  # local import keeps deps tight
 
@@ -215,10 +318,10 @@ async def create_batch(
                             """
                             INSERT INTO activation_codes
                                 (code, type, days, max_uses, current_uses, active,
-                                 batch_id, description, created_by)
-                            VALUES (?, 'onetime', ?, 1, 0, 1, ?, ?, ?)
+                                 batch_id, description, created_by, value_type, points)
+                            VALUES (?, 'onetime', ?, 1, 0, 1, ?, ?, ?, ?, ?)
                             """,
-                            (candidate, days, batch_id, description, created_by),
+                            (candidate, days, batch_id, description, created_by, value_type, points),
                         )
                         generated.append(candidate)
                         inserted = True

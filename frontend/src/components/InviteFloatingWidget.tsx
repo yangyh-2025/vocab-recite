@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { CloseOutlined, GiftOutlined } from '@ant-design/icons'
 import { useAuth } from '../contexts/AuthContext'
+import { useIsMobile } from '../hooks/useIsMobile'
 
 const STORAGE_KEY = 'invite_widget_dismissed_until'
 const HIDE_DURATION_MS = 60 * 60 * 1000
@@ -19,18 +20,11 @@ export default function InviteFloatingWidget() {
   const location = useLocation()
   const navigate = useNavigate()
   const [visible, setVisible] = useState(false)
-  const [isMobile, setIsMobile] = useState(false)
+  const isMobile = useIsMobile()
 
   useEffect(() => {
     setVisible(!isDismissed())
   }, [location.pathname])
-
-  useEffect(() => {
-    const check = () => setIsMobile(window.innerWidth < 768)
-    check()
-    window.addEventListener('resize', check)
-    return () => window.removeEventListener('resize', check)
-  }, [])
 
   if (!user) return null
   if (location.pathname === '/membership') return null
@@ -56,7 +50,7 @@ export default function InviteFloatingWidget() {
         style={{
           background: 'linear-gradient(135deg, #FFB347 0%, #FF8C42 100%)',
         }}
-        aria-label="邀请好友各得 14 天 PRO"
+        aria-label="邀请好友各得 7 天 PRO"
       >
         <span
           onClick={handleClose}
@@ -66,7 +60,7 @@ export default function InviteFloatingWidget() {
         </span>
         <div className="flex flex-col items-center leading-none">
           <GiftOutlined style={{ fontSize: 18 }} />
-          <span className="mt-0.5 text-[10px] font-semibold">14天</span>
+          <span className="mt-0.5 text-[10px] font-semibold">7天</span>
         </div>
       </button>
     )
@@ -97,7 +91,7 @@ export default function InviteFloatingWidget() {
           <div className="text-sm font-semibold leading-tight">
             邀请好友
             <br />
-            各得 14 天 PRO
+            各得 7 天 PRO
           </div>
         </div>
         <div className="mt-2 inline-block rounded-full bg-white/25 px-2.5 py-0.5 text-xs font-medium">

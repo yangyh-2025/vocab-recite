@@ -1,4 +1,4 @@
-"""Pydantic schemas for the 文章背词 backend.
+"""Pydantic schemas for the 文中背单词 backend.
 
 Grouped by domain:
     Words / Articles (legacy + user-scoped)
@@ -36,6 +36,10 @@ class WordImportResponse(BaseModel):
     added: int
     skipped: int
     words: List[str]
+
+
+class WordBatchDelete(BaseModel):
+    word_ids: List[int]
 
 
 # ---------------------------------------------------------------------------
@@ -106,7 +110,7 @@ class CaptchaResponse(BaseModel):
 
 class SendCodeRequest(BaseModel):
     email: EmailStr
-    purpose: Literal["register", "reset", "delete_account", "rebind"]
+    purpose: Literal["register", "reset", "delete_account", "rebind", "change_password"]
     captcha_session: str
     captcha_code: str
 
@@ -114,7 +118,7 @@ class SendCodeRequest(BaseModel):
 class VerifyCodeRequest(BaseModel):
     email: EmailStr
     code: str
-    purpose: Literal["register", "reset", "delete_account", "rebind"]
+    purpose: Literal["register", "reset", "delete_account", "rebind", "change_password"]
 
 
 class RegisterRequest(BaseModel):
@@ -164,7 +168,19 @@ class TokenResponse(BaseModel):
 
 
 class ChangePasswordRequest(BaseModel):
-    old_password: str
+    email: EmailStr
+    phone: str = Field(min_length=11, max_length=20)
+    captcha_session: str
+    captcha_code: str
+    code: str = Field(min_length=4, max_length=10)
+    new_password: str = Field(min_length=6, max_length=128)
+
+
+class RecoverPasswordRequest(BaseModel):
+    email: EmailStr
+    captcha_session: str
+    captcha_code: str
+    code: str = Field(min_length=4, max_length=10)
     new_password: str = Field(min_length=6, max_length=128)
 
 
@@ -208,6 +224,7 @@ class UserSelf(BaseModel):
     member_days_left: int = 0
     has_used_trial: bool = False
     has_easter_egg_used: bool = False
+    points: int = 0
     must_change_password: bool = False
     created_at: Optional[str] = None
 
@@ -223,18 +240,58 @@ class MembershipStatus(BaseModel):
     has_used_trial: bool
 
 
+class RedeemPointsRequest(BaseModel):
+    days: int = Field(ge=1, le=365)
+
+
+class RedeemPointsResponse(BaseModel):
+    success: bool
+    days_granted: int
+    points_spent: int
+    new_member_until: str
+    points_balance: int
+    message: str
+
+
 class TaskItem(BaseModel):
     slug: str
     title: str
     description: str
-    days: int
-    completed: bool
+    points: int
+    category: Literal["newbie", "daily", "weekly"]
+    progress: int = 0
+    target: int = 1
+    claimed: bool = False
+    period: str = "once"
 
 
 class TaskListOut(BaseModel):
-    tasks: List[TaskItem]
-    total_granted_days: int
-    cap_reached: bool
+    points_balance: int
+    newbie_tasks: List[TaskItem] = []
+    daily_tasks: List[TaskItem] = []
+    weekly_tasks: List[TaskItem] = []
+    daily_period: str = ""
+    weekly_period: str = ""
+
+
+class CalendarDayItem(BaseModel):
+    date: str
+    checked: bool
+    days_granted: int = 0
+    is_milestone: bool = False
+    is_today: bool = False
+    is_future: bool = False
+
+
+class CheckinCalendarOut(BaseModel):
+    month: str
+    today: str
+    days: List[CalendarDayItem]
+    current_streak: int = 0
+    checked_in_today: bool = False
+    today_reward_days: int = 0
+    next_milestone: Optional[int] = None
+    days_to_next: Optional[int] = None
 
 
 class CheckinResponse(BaseModel):
@@ -251,9 +308,22 @@ class RedeemCodeRequest(BaseModel):
 
 class RedeemCodeResponse(BaseModel):
     success: bool
-    days_granted: int
-    new_member_until: str
+    days_granted: int = 0
+    new_member_until: Optional[str] = None
     message: str
+    value_type: str = "days"
+    days: int = 0
+    points: int = 0
+    points_balance: Optional[int] = None
+
+
+class RedeemCodePreviewResponse(BaseModel):
+    value_type: str
+    days: int
+    points: int
+    description: Optional[str] = None
+    valid: bool
+    reason: Optional[str] = None
 
 
 class PlanInfo(BaseModel):
@@ -332,15 +402,19 @@ class AdminCaptchaSettings(BaseModel):
 class ActivationCodeCreate(BaseModel):
     code: str = Field(min_length=3, max_length=64)
     type: Literal["reusable"] = "reusable"
-    days: int = Field(ge=1, le=10000)
+    days: int = Field(ge=0, le=10000, default=0)
     max_uses: Optional[int] = Field(default=None, ge=1)
     description: Optional[str] = None
+    value_type: Literal["days", "points"] = "days"
+    points: int = Field(ge=0, le=1000000, default=0)
 
 
 class ActivationCodeBatchCreate(BaseModel):
-    days: int = Field(ge=1, le=10000)
+    days: int = Field(ge=0, le=10000, default=0)
     quantity: int = Field(ge=1, le=10000)
     description: Optional[str] = None
+    value_type: Literal["days", "points"] = "days"
+    points: int = Field(ge=0, le=1000000, default=0)
 
 
 class ActivationCodeBatchOut(BaseModel):
@@ -360,6 +434,8 @@ class ActivationCodeOut(BaseModel):
     description: Optional[str]
     created_at: str
     created_by: Optional[str]
+    value_type: str = "days"
+    points: int = 0
 
 
 class ActivationCodeUpdate(BaseModel):
@@ -504,6 +580,10 @@ class StudyQueueOut(BaseModel):
     target_today: int = 0
 
 
+class CardBatchOp(BaseModel):
+    word_ids: List[int]
+
+
 class ReviewSubmitRequest(BaseModel):
     card_id: int
     rating: int = Field(ge=0, le=2)  # 0=不会, 1=模糊, 2=认识
@@ -548,3 +628,35 @@ class StudySessionOut(BaseModel):
 
 
 StudyProgressOut.model_rebuild()
+
+
+# ---------------------------------------------------------------------------
+# Points center / cards
+# ---------------------------------------------------------------------------
+
+class PointLedgerItem(BaseModel):
+    id: int
+    delta: int
+    source: str
+    ref_id: Optional[str] = None
+    description: Optional[str] = None
+    balance_after: int
+    created_at: str
+
+
+class CardInfo(BaseModel):
+    slug: str
+    title: str
+    days: int
+    points: int
+    description: str
+    limit: str
+    redeemed_today: bool = False
+    redeemed_lifetime: bool = False
+
+
+class CardRedeemResult(BaseModel):
+    success: bool
+    new_balance: int
+    new_member_until: Optional[str] = None
+    message: str

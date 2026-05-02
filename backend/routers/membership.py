@@ -4,23 +4,35 @@ activation-code redemption, and public plan pricing."""
 from __future__ import annotations
 
 import logging
+import re
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
+
+try:
+    from zoneinfo import ZoneInfo
+    _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+except Exception:  # pragma: no cover
+    _SHANGHAI_TZ = timezone(timedelta(hours=8))
 
 from database import get_db
 from deps import get_current_user
 from models import (
+    CheckinCalendarOut,
     CheckinResponse,
     MembershipStatus,
     PlanInfo,
+    RedeemCodePreviewResponse,
     RedeemCodeRequest,
     RedeemCodeResponse,
-    TaskItem,
+    RedeemPointsRequest,
+    RedeemPointsResponse,
     TaskListOut,
 )
 from services import checkin as checkin_service
 from services import codes as codes_service
 from services import membership as membership_service
+from services import points as points_service
 from services import tasks as tasks_service
 
 logger = logging.getLogger(__name__)
@@ -51,18 +63,31 @@ async def get_status(current_user: dict = Depends(get_current_user)) -> Membersh
 
 @router.get("/tasks", response_model=TaskListOut)
 async def get_tasks(current_user: dict = Depends(get_current_user)) -> TaskListOut:
-    data = await tasks_service.list_user_tasks(current_user["id"])
-    return TaskListOut(
-        tasks=[TaskItem(**t) for t in data["tasks"]],
-        total_granted_days=int(data["total_granted_days"]),
-        cap_reached=bool(data["cap_reached"]),
-    )
+    return await tasks_service.list_user_tasks(current_user["id"])
 
 
 @router.post("/tasks/check")
 async def auto_check_tasks(current_user: dict = Depends(get_current_user)) -> dict:
-    granted = await tasks_service.auto_check_and_grant(current_user["id"])
+    granted = await tasks_service.auto_check_and_claim(current_user["id"])
     return {"granted": granted}
+
+
+async def _claim_handler(slug: str, current_user: dict) -> dict:
+    valid_slugs = {t["slug"] for t in tasks_service.TASK_DEFS}
+    if slug not in valid_slugs:
+        raise HTTPException(status_code=404, detail="未知任务")
+    try:
+        return await tasks_service.claim_task(current_user["id"], slug)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/tasks/{slug}/claim")
+async def claim_task(
+    slug: str,
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    return await _claim_handler(slug, current_user)
 
 
 @router.post("/tasks/{slug}/complete")
@@ -70,12 +95,8 @@ async def complete_task(
     slug: str,
     current_user: dict = Depends(get_current_user),
 ) -> dict:
-    if slug not in {t["slug"] for t in tasks_service.TASK_DEFS}:
-        raise HTTPException(status_code=400, detail=f"未知任务: {slug}")
-    try:
-        return await tasks_service.try_complete_task(current_user["id"], slug)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+    """Backwards-compat alias for /tasks/{slug}/claim."""
+    return await _claim_handler(slug, current_user)
 
 
 # ---------------------------------------------------------------------------
@@ -102,6 +123,27 @@ async def post_checkin(current_user: dict = Depends(get_current_user)) -> Checki
     )
 
 
+@router.get("/checkin/calendar", response_model=CheckinCalendarOut)
+async def get_checkin_calendar(
+    month: str | None = None,
+    current_user: dict = Depends(get_current_user),
+) -> CheckinCalendarOut:
+    if month is None:
+        now = datetime.now(_SHANGHAI_TZ)
+        month = f"{now.year:04d}-{now.month:02d}"
+    if not re.fullmatch(r"\d{4}-\d{2}", month):
+        raise HTTPException(status_code=400, detail="月份格式必须为 YYYY-MM")
+    year_str, mo_str = month.split("-")
+    try:
+        year_i = int(year_str)
+        mo_i = int(mo_str)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="月份格式必须为 YYYY-MM")
+    if mo_i < 1 or mo_i > 12:
+        raise HTTPException(status_code=400, detail="月份必须在 1-12 之间")
+    return await checkin_service.get_calendar(current_user["id"], year_i, mo_i)
+
+
 # ---------------------------------------------------------------------------
 # Activation-code redemption
 # ---------------------------------------------------------------------------
@@ -117,10 +159,39 @@ async def redeem(
         raise HTTPException(status_code=400, detail=str(exc))
     return RedeemCodeResponse(
         success=True,
-        days_granted=int(result["days_granted"]),
-        new_member_until=result["new_member_until"],
+        days_granted=int(result.get("days_granted") or 0),
+        new_member_until=result.get("new_member_until"),
         message=result.get("message", "兑换成功"),
+        value_type=result.get("value_type", "days"),
+        days=int(result.get("days") or 0),
+        points=int(result.get("points") or 0),
+        points_balance=result.get("points_balance"),
     )
+
+
+@router.post("/redeem/preview", response_model=RedeemCodePreviewResponse)
+async def preview_redeem(
+    payload: RedeemCodeRequest,
+    _user: dict = Depends(get_current_user),
+) -> RedeemCodePreviewResponse:
+    info = await codes_service.peek_code(payload.code)
+    return RedeemCodePreviewResponse(**info)
+
+
+# ---------------------------------------------------------------------------
+# Points-based membership redemption
+# ---------------------------------------------------------------------------
+
+@router.post("/redeem-points", response_model=RedeemPointsResponse)
+async def redeem_points(
+    payload: RedeemPointsRequest,
+    current_user: dict = Depends(get_current_user),
+) -> RedeemPointsResponse:
+    try:
+        result = await points_service.redeem_points(current_user["id"], payload.days)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return RedeemPointsResponse(**result)
 
 
 # ---------------------------------------------------------------------------

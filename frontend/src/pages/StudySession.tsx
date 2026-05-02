@@ -1,73 +1,164 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button, Modal, Popconfirm, Spin, message } from 'antd'
-import { ArrowLeftOutlined, DeleteOutlined, SoundOutlined } from '@ant-design/icons'
+import { Button, Modal, Popconfirm, Skeleton, Spin, message } from 'antd'
+import { ArrowLeftOutlined, CloseOutlined, SoundOutlined } from '@ant-design/icons'
+import FlipCard from '../components/FlipCard'
 import WordDetailCard from '../components/WordDetailCard'
 import { lookupApi, studyApi } from '../services/api'
+import { useAuth } from '../contexts/AuthContext'
 import type { LookupResult, StudyCard, StudyQueue } from '../types'
 
-const RATING_OPTIONS = [
-  {
-    label: '不会',
-    rating: 0 as const,
-    expand: true,
-    cls: 'bg-white text-[var(--apple-red)] hover:bg-[rgba(255,59,48,0.08)]',
-    border: 'border-[rgba(255,59,48,0.4)]',
-  },
-  {
-    label: '模糊',
-    rating: 1 as const,
-    expand: true,
-    cls: 'bg-white text-[#FF9500] hover:bg-[rgba(255,149,0,0.1)]',
-    border: 'border-[rgba(255,149,0,0.4)]',
-  },
-  {
-    label: '认识',
-    rating: 2 as const,
-    expand: false,
-    cls: 'bg-[var(--apple-blue)] text-white hover:bg-[#0066D6]',
-    border: 'border-transparent',
-  },
-]
+// ---------------------------------------------------------------------------
+// Counter persistence (per user, per day)
+// ---------------------------------------------------------------------------
+
+interface CardCounter {
+  knowStreak: number
+  needed: 3 | 4 | 5
+  mastered: boolean
+}
+
+type CounterMap = Record<string, CardCounter>
+
+function todayKey(): string {
+  const d = new Date()
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+function counterStorageKey(userId: string | number, dateStr: string): string {
+  return `study_counter:${userId}:${dateStr}`
+}
+
+function pruneStaleCounterKeys(userId: string | number, keep: string) {
+  try {
+    const prefix = `study_counter:${userId}:`
+    const keepKey = counterStorageKey(userId, keep)
+    const toRemove: string[] = []
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (k && k.startsWith(prefix) && k !== keepKey) {
+        toRemove.push(k)
+      }
+    }
+    toRemove.forEach((k) => localStorage.removeItem(k))
+  } catch {
+    /* ignore */
+  }
+}
+
+function loadCounter(userId: string | number): CounterMap {
+  const key = counterStorageKey(userId, todayKey())
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    if (parsed && typeof parsed === 'object') return parsed as CounterMap
+    return {}
+  } catch {
+    try {
+      localStorage.removeItem(key)
+    } catch {
+      /* ignore */
+    }
+    return {}
+  }
+}
+
+function saveCounter(userId: string | number, data: CounterMap) {
+  try {
+    localStorage.setItem(counterStorageKey(userId, todayKey()), JSON.stringify(data))
+  } catch {
+    /* ignore */
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function playAudio(word: string) {
+  if (!word) return
+  try {
+    const audio = new Audio(lookupApi.getAudioUrl(word))
+    audio.play().catch(() => {})
+  } catch {
+    /* ignore */
+  }
+}
+
+function playTextAudio(text: string) {
+  const trimmed = text.trim()
+  if (!trimmed) return
+  try {
+    const audio = new Audio(lookupApi.getTextAudioUrl(trimmed))
+    audio.play().catch(() => {})
+  } catch {
+    /* ignore */
+  }
+}
+
+// ---------------------------------------------------------------------------
+// StudySession
+// ---------------------------------------------------------------------------
+
+type LastRating = 'know' | 'fuzzy' | 'unknown' | null
 
 export default function StudySession() {
   const navigate = useNavigate()
+  const { user } = useAuth()
+  const userKey = user?.id != null ? String(user.id) : 'guest'
+
   const [queue, setQueue] = useState<StudyQueue | null>(null)
-  const [cards, setCards] = useState<StudyCard[]>([])
-  const [index, setIndex] = useState(0)
+  const [pool, setPool] = useState<StudyCard[]>([])
+  const [currentCard, setCurrentCard] = useState<StudyCard | null>(null)
+  const [flipped, setFlipped] = useState(false)
+  const [lastRating, setLastRating] = useState<LastRating>(null)
   const [lookupResult, setLookupResult] = useState<LookupResult | null>(null)
   const [lookupLoading, setLookupLoading] = useState(false)
-  const [expanded, setExpanded] = useState(false)
   const [submitting, setSubmitting] = useState(false)
-  const [pendingRating, setPendingRating] = useState<0 | 1 | null>(null)
   const [loading, setLoading] = useState(true)
+  const [counter, setCounter] = useState<CounterMap>({})
+  const [totalToday, setTotalToday] = useState(0)
+  const [doneToday, setDoneToday] = useState(0)
+
   const cardStartRef = useRef<number>(Date.now())
   const lookupCacheRef = useRef<Map<string, LookupResult>>(new Map())
+  const lastCardIdRef = useRef<number | null>(null)
 
-  const currentCard = cards[index]
+  // Touch gesture refs
+  const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null)
+  const flipCardWrapRef = useRef<HTMLDivElement | null>(null)
 
-  const loadQueue = useCallback(async () => {
-    setLoading(true)
-    try {
-      const res = await studyApi.getQueue()
-      const q: StudyQueue = res.data
-      setQueue(q)
-      // Review cards first, then today's new batch.
-      setCards([...q.review_cards, ...q.new_cards])
-      setIndex(0)
-      setExpanded(false)
-      setPendingRating(null)
-    } catch (err) {
-      console.error('load queue failed', err)
-      message.error('加载学习队列失败')
-    } finally {
-      setLoading(false)
-    }
-  }, [])
+  // -------------------------------------------------------------------------
+  // Counter persistence
+  // -------------------------------------------------------------------------
 
   useEffect(() => {
-    loadQueue()
-  }, [loadQueue])
+    pruneStaleCounterKeys(userKey, todayKey())
+    setCounter(loadCounter(userKey))
+  }, [userKey])
+
+  // -------------------------------------------------------------------------
+  // Pool management
+  // -------------------------------------------------------------------------
+
+  const pickNextCard = useCallback(
+    (currentPool: StudyCard[], currentCounter: CounterMap, excludeId: number | null) => {
+      const candidates = currentPool.filter((c) => !currentCounter[c.id]?.mastered)
+      if (candidates.length === 0) return null
+      let pickFrom = candidates
+      if (excludeId != null && candidates.length > 1) {
+        pickFrom = candidates.filter((c) => c.id !== excludeId)
+        if (pickFrom.length === 0) pickFrom = candidates
+      }
+      const idx = Math.floor(Math.random() * pickFrom.length)
+      return pickFrom[idx]
+    },
+    [],
+  )
 
   const fetchLookup = useCallback(async (word: string) => {
     if (!word) return
@@ -89,92 +180,225 @@ export default function StudySession() {
     }
   }, [])
 
-  useEffect(() => {
-    if (currentCard) {
+  const presentCard = useCallback(
+    (card: StudyCard | null) => {
+      setCurrentCard(card)
+      setFlipped(false)
+      setLastRating(null)
       cardStartRef.current = Date.now()
-      setExpanded(false)
-      setPendingRating(null)
-      fetchLookup(currentCard.word)
-    }
-  }, [currentCard, fetchLookup])
+      if (card) {
+        lastCardIdRef.current = card.id
+        const cached = lookupCacheRef.current.get(card.word)
+        setLookupResult(cached ?? null)
+        if (!cached) {
+          void fetchLookup(card.word)
+        }
+        playAudio(card.word)
+      } else {
+        setLookupResult(null)
+      }
+    },
+    [fetchLookup],
+  )
 
-  const playWordAudio = useCallback((word: string) => {
-    if (!word) return
-    const audio = new Audio(lookupApi.getAudioUrl(word))
-    audio.play().catch(() => {})
+  const advance = useCallback(
+    (nextPool: StudyCard[], nextCounter: CounterMap) => {
+      const next = pickNextCard(nextPool, nextCounter, lastCardIdRef.current)
+      presentCard(next)
+    },
+    [pickNextCard, presentCard],
+  )
+
+  const loadQueue = useCallback(async () => {
+    setLoading(true)
+    try {
+      const res = await studyApi.getQueue()
+      const q: StudyQueue = res.data
+      setQueue(q)
+      const allCards = [...q.review_cards, ...q.new_cards]
+      setPool(allCards)
+      setTotalToday(allCards.length + (q.completed_today || 0))
+      setDoneToday(q.completed_today || 0)
+      const fresh = loadCounter(userKey)
+      setCounter(fresh)
+      lastCardIdRef.current = null
+      const next = pickNextCard(allCards, fresh, null)
+      presentCard(next)
+    } catch (err) {
+      console.error('load queue failed', err)
+      message.error('加载学习队列失败')
+    } finally {
+      setLoading(false)
+    }
+  }, [pickNextCard, presentCard, userKey])
+
+  useEffect(() => {
+    void loadQueue()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const goNext = useCallback(() => {
-    setExpanded(false)
-    setPendingRating(null)
-    if (index + 1 >= cards.length) {
-      // All cards in this batch finished — re-fetch to pick up newly due
-      // cards or finalize the day.
-      loadQueue()
-    } else {
-      setIndex((i) => i + 1)
-    }
-  }, [cards.length, index, loadQueue])
+  // -------------------------------------------------------------------------
+  // Review submission
+  // -------------------------------------------------------------------------
 
   const submitRating = useCallback(
-    async (rating: 0 | 1 | 2) => {
-      if (!currentCard || submitting) return
+    async (cardId: number, rating: 0 | 1 | 2) => {
       const duration = Math.max(0, Math.round((Date.now() - cardStartRef.current) / 1000))
-      setSubmitting(true)
       try {
         await studyApi.submitReview({
-          card_id: currentCard.id,
+          card_id: cardId,
           rating,
           duration_seconds: duration,
         })
       } catch (err) {
         console.error('submit review failed', err)
         message.error('提交失败')
+      }
+    },
+    [],
+  )
+
+  // -------------------------------------------------------------------------
+  // Rating handlers
+  // -------------------------------------------------------------------------
+
+  const handleKnow = useCallback(async () => {
+    if (!currentCard || submitting) return
+    setSubmitting(true)
+    const cardId = currentCard.id
+    try {
+      await submitRating(cardId, 2)
+
+      // Compute next counter state synchronously so we can decide on mastery.
+      const prev = counter[cardId] ?? { knowStreak: 0, needed: 3 as 3 | 4 | 5, mastered: false }
+      const nextStreak = prev.knowStreak + 1
+      const reachedMastery = nextStreak >= prev.needed
+      const nextEntry: CardCounter = {
+        knowStreak: nextStreak,
+        needed: prev.needed,
+        mastered: reachedMastery,
+      }
+      const nextCounter: CounterMap = { ...counter, [cardId]: nextEntry }
+      setCounter(nextCounter)
+      saveCounter(userKey, nextCounter)
+
+      if (reachedMastery) {
+        message.success(`「${currentCard.word}」今日已学会`)
+        const nextPool = pool.filter((c) => c.id !== cardId)
+        setPool(nextPool)
+        setDoneToday((d) => d + 1)
+        advance(nextPool, nextCounter)
+      } else {
+        setLastRating('know')
+        setFlipped(true)
+      }
+    } finally {
+      setSubmitting(false)
+    }
+  }, [advance, counter, currentCard, pool, submitRating, submitting, userKey])
+
+  const handleFuzzyOrUnknown = useCallback(
+    async (rating: 0 | 1) => {
+      if (!currentCard || submitting) return
+      setSubmitting(true)
+      const cardId = currentCard.id
+      try {
+        await submitRating(cardId, rating)
+        const reset: CardCounter = { knowStreak: 0, needed: 5, mastered: false }
+        const nextCounter: CounterMap = { ...counter, [cardId]: reset }
+        setCounter(nextCounter)
+        saveCounter(userKey, nextCounter)
+        setLastRating(rating === 1 ? 'fuzzy' : 'unknown')
+        setFlipped(true)
+        if (!lookupResult && !lookupLoading) {
+          void fetchLookup(currentCard.word)
+        }
       } finally {
         setSubmitting(false)
       }
     },
-    [currentCard, submitting],
+    [counter, currentCard, fetchLookup, lookupLoading, lookupResult, submitRating, submitting, userKey],
   )
 
-  const handleRate = useCallback(
-    async (rating: 0 | 1 | 2) => {
-      if (!currentCard) return
-      if (rating === 2) {
-        // 认识: submit immediately and advance.
-        await submitRating(2)
-        goNext()
-        return
-      }
-      // 模糊 / 不会: submit + expand details for review, then user clicks 下一个.
-      setPendingRating(rating)
-      setExpanded(true)
-      await submitRating(rating)
-      // Pre-load lookup result if it's not yet ready.
-      if (!lookupResult && !lookupLoading) {
-        await fetchLookup(currentCard.word)
-      }
-    },
-    [currentCard, submitRating, lookupResult, lookupLoading, fetchLookup],
-  )
+  const handleNext = useCallback(() => {
+    advance(pool, counter)
+  }, [advance, counter, pool])
+
+  const handleMarkWrong = useCallback(() => {
+    if (!currentCard) return
+    const cardId = currentCard.id
+    const reset: CardCounter = { knowStreak: 0, needed: 5, mastered: false }
+    const nextCounter: CounterMap = { ...counter, [cardId]: reset }
+    setCounter(nextCounter)
+    saveCounter(userKey, nextCounter)
+    message.info('已重置今日计数')
+    // Keep card in pool, advance (it may be re-picked later if pool>1).
+    advance(pool, nextCounter)
+  }, [advance, counter, currentCard, pool, userKey])
 
   const handleDelete = useCallback(async () => {
     if (!currentCard) return
+    const cardId = currentCard.id
+    const word = currentCard.word
     try {
-      await studyApi.deleteCard(currentCard.id)
-      message.success(`「${currentCard.word}」已从背词列表移除`)
-      // Drop locally and advance.
-      const nextCards = cards.filter((c) => c.id !== currentCard.id)
-      setCards(nextCards)
-      if (index >= nextCards.length) {
-        loadQueue()
-      } else {
-        setIndex((i) => Math.min(i, nextCards.length - 1))
+      await studyApi.deleteCard(cardId)
+      message.success(`「${word}」已加入「已学会」`)
+      const nextPool = pool.filter((c) => c.id !== cardId)
+      setPool(nextPool)
+      const nextCounter: CounterMap = {
+        ...counter,
+        [cardId]: { knowStreak: counter[cardId]?.needed ?? 3, needed: counter[cardId]?.needed ?? 3, mastered: true },
       }
+      setCounter(nextCounter)
+      saveCounter(userKey, nextCounter)
+      setDoneToday((d) => d + 1)
+      advance(nextPool, nextCounter)
     } catch {
-      message.error('删除失败')
+      message.error('操作失败')
     }
-  }, [cards, currentCard, index, loadQueue])
+  }, [advance, counter, currentCard, pool, userKey])
+
+  // -------------------------------------------------------------------------
+  // Touch gestures
+  // -------------------------------------------------------------------------
+
+  const handleTouchStart = useCallback((e: React.TouchEvent) => {
+    const t = e.touches[0]
+    touchStartRef.current = { x: t.clientX, y: t.clientY, time: Date.now() }
+  }, [])
+
+  const handleTouchEnd = useCallback(
+    (e: React.TouchEvent) => {
+      if (!touchStartRef.current || !currentCard) return
+      const start = touchStartRef.current
+      const t = e.changedTouches[0]
+      const dx = t.clientX - start.x
+      const dy = t.clientY - start.y
+      const dt = Date.now() - start.time
+      const absDx = Math.abs(dx)
+      const absDy = Math.abs(dy)
+
+      // Swipe left to next card (only on back face)
+      if (absDx > 50 && absDx > absDy && dx < 0 && flipped) {
+        handleNext()
+        touchStartRef.current = null
+        return
+      }
+
+      // Tap to flip (short duration, small movement, and not on interactive elements)
+      if (dt < 300 && absDx < 10 && absDy < 10) {
+        const target = e.target as HTMLElement
+        // Ignore taps on buttons, links, or other interactive elements
+        const interactive = target.closest('button, a, input, [role="button"]')
+        if (!interactive) {
+          setFlipped((f) => !f)
+        }
+      }
+
+      touchStartRef.current = null
+    },
+    [currentCard, flipped, handleNext],
+  )
 
   const handleJumpPhrase = useCallback((phrase: string) => {
     Modal.info({
@@ -184,10 +408,24 @@ export default function StudySession() {
     })
   }, [])
 
-  const totalCount = cards.length
-  const doneInBatch = useMemo(() => index, [index])
-  const progressText =
-    totalCount > 0 ? `${doneInBatch + (currentCard ? 1 : 0)} / ${totalCount}` : '0 / 0'
+  // -------------------------------------------------------------------------
+  // Derived UI state
+  // -------------------------------------------------------------------------
+
+  const remaining = useMemo(
+    () => pool.filter((c) => !counter[c.id]?.mastered).length,
+    [pool, counter],
+  )
+  const total = totalToday > 0 ? totalToday : pool.length + doneToday
+  const progressDone = Math.max(0, total - remaining)
+  const progressText = total > 0 ? `${progressDone} / ${total}` : '0 / 0'
+  const progressPct = total > 0 ? Math.min(100, Math.round((progressDone / total) * 100)) : 0
+
+  const firstExample = lookupResult?.examples?.[0]?.en ?? ''
+
+  // -------------------------------------------------------------------------
+  // Render
+  // -------------------------------------------------------------------------
 
   if (loading) {
     return (
@@ -209,20 +447,18 @@ export default function StudySession() {
   }
 
   if (!currentCard) {
-    const done = queue.completed_today || 0
-    const target = queue.target_today || queue.plan.words_per_day
     return (
       <div className="page-fade-in mx-auto max-w-2xl rounded-2xl bg-white p-8 text-center shadow-[var(--apple-shadow-md)]">
         <div className="text-[40px]">🎉</div>
-        <h2 className="mt-2 text-xl font-semibold text-[var(--apple-text)]">今日学习完成</h2>
+        <h2 className="mt-2 text-xl font-semibold text-[var(--apple-text)]">今日学习已完成</h2>
         <p className="mt-1 text-sm text-[var(--apple-text-secondary)]">
-          今日已完成 {done} / {target} 个单词
+          已完成 {progressDone} / {total} 个单词
         </p>
         <div className="mt-5 flex flex-wrap justify-center gap-3">
-          <Button onClick={() => navigate('/study')} className="rounded-xl">
-            返回学习首页
+          <Button onClick={() => navigate('/home')} className="rounded-xl">
+            返回首页
           </Button>
-          <Button onClick={loadQueue} type="primary" className="rounded-xl">
+          <Button onClick={() => void loadQueue()} type="primary" className="rounded-xl">
             刷新队列
           </Button>
         </div>
@@ -230,127 +466,228 @@ export default function StudySession() {
     )
   }
 
-  return (
-    <div className="page-fade-in mx-auto max-w-3xl space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <Button
-          type="text"
-          icon={<ArrowLeftOutlined />}
-          onClick={() => navigate('/study')}
-          className="text-[var(--apple-text-secondary)]"
-        >
-          返回
-        </Button>
-        <div className="text-sm text-[var(--apple-text-secondary)]">
-          本次进度 {progressText} · 待复习 {queue.review_cards.length} · 待新学{' '}
-          {queue.new_cards.length}
+  const word = currentCard.word
+
+  // ---- Front face ---------------------------------------------------------
+  const front = (
+    <div className="flex h-full flex-col rounded-[20px] bg-white shadow-[var(--apple-shadow-md)]">
+      <div className="flex-1 overflow-y-auto px-6 pb-4 pt-6">
+        <div className="flex items-start justify-between">
+          <div className="text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]">
+            {progressText}
+          </div>
+          <Popconfirm
+            title="加入「已学会」？"
+            description="今后不再在此计划中复习该单词。"
+            onConfirm={handleDelete}
+            okText="确认"
+            cancelText="取消"
+          >
+            <button
+              type="button"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F2F2F7] text-[var(--apple-text-tertiary)] transition-colors hover:bg-[#E5E5EA] hover:text-[var(--apple-text)]"
+              title="加入「已学会」"
+            >
+              <CloseOutlined style={{ fontSize: 14 }} />
+            </button>
+          </Popconfirm>
+        </div>
+
+        <div className="mt-10 flex flex-col items-center text-center">
+          <h1 className="break-words text-4xl font-semibold leading-tight tracking-tight text-[var(--apple-text)] md:text-5xl">
+            {word}
+          </h1>
+          {(lookupResult?.phonetic || lookupLoading) && (
+            <div className="mt-4 flex items-center gap-3">
+              {lookupResult?.phonetic ? (
+                <span className="text-lg text-[var(--apple-text-secondary)]">
+                  {lookupResult.phonetic}
+                </span>
+              ) : (
+                <span className="text-lg text-[var(--apple-text-tertiary)]">…</span>
+              )}
+              <button
+                type="button"
+                onClick={() => playAudio(word)}
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F2F2F7] text-[var(--apple-text)] transition-colors hover:bg-[#E5E5EA]"
+                title="播放发音"
+              >
+                <SoundOutlined style={{ fontSize: 14 }} />
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="mt-10 border-t border-[rgba(0,0,0,0.06)] pt-5">
+          {lookupLoading && !firstExample ? (
+            <div className="flex items-center justify-center py-2">
+              <Skeleton paragraph={{ rows: 1 }} title={false} active />
+            </div>
+          ) : firstExample ? (
+            <div className="flex items-start gap-3">
+              <p className="flex-1 text-base italic leading-relaxed text-[var(--apple-text-secondary)]">
+                {firstExample}
+              </p>
+              <button
+                type="button"
+                onClick={() => playTextAudio(firstExample)}
+                className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F2F2F7] text-[var(--apple-text)] transition-colors hover:bg-[#E5E5EA]"
+                title="播放例句"
+              >
+                <SoundOutlined style={{ fontSize: 14 }} />
+              </button>
+            </div>
+          ) : (
+            <p className="text-center text-sm text-[var(--apple-text-tertiary)]">暂无例句</p>
+          )}
         </div>
       </div>
 
-      <div className="rounded-3xl bg-white p-6 shadow-[var(--apple-shadow-md)] md:p-8">
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0 flex-1">
-            <div className="text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]">
-              {currentCard.is_new ? '新学' : '复习'} · 已学习 {currentCard.repetitions} 次
-            </div>
-            <h1 className="mt-2 break-words text-[36px] font-semibold leading-tight tracking-tight text-[var(--apple-text)] md:text-[44px]">
-              {currentCard.word}
-            </h1>
+      <div className="grid grid-cols-3 gap-3 px-6 pb-6 pt-2">
+        <button
+          type="button"
+          onClick={() => void handleFuzzyOrUnknown(0)}
+          disabled={submitting}
+          className="h-14 rounded-[14px] bg-[var(--apple-red)] text-[17px] font-semibold text-white transition-all hover:opacity-90 disabled:opacity-60"
+        >
+          不会
+        </button>
+        <button
+          type="button"
+          onClick={() => void handleFuzzyOrUnknown(1)}
+          disabled={submitting}
+          className="h-14 rounded-[14px] bg-[#FF9500] text-[17px] font-semibold text-white transition-all hover:opacity-90 disabled:opacity-60"
+        >
+          模糊
+        </button>
+        <button
+          type="button"
+          onClick={() => void handleKnow()}
+          disabled={submitting}
+          className="h-14 rounded-[14px] bg-[var(--apple-blue)] text-[17px] font-semibold text-white transition-all hover:opacity-90 disabled:opacity-60"
+        >
+          认识
+        </button>
+      </div>
+    </div>
+  )
+
+  // ---- Back face ----------------------------------------------------------
+  const back = (
+    <div className="flex h-full flex-col rounded-[20px] bg-white shadow-[var(--apple-shadow-md)]">
+      <div className="flex-1 overflow-y-auto px-5 pb-4 pt-5">
+        <div className="flex items-start justify-between">
+          <div className="flex items-center gap-3">
+            <h2 className="text-2xl font-semibold tracking-tight text-[var(--apple-text)]">
+              {word}
+            </h2>
             {lookupResult?.phonetic && (
-              <span className="mt-2 inline-block text-base italic text-[var(--apple-text-secondary)] md:text-lg">
+              <span className="text-sm text-[var(--apple-text-secondary)]">
                 {lookupResult.phonetic}
               </span>
             )}
-          </div>
-          <div className="flex shrink-0 flex-col items-end gap-2">
             <button
               type="button"
-              onClick={() => playWordAudio(currentCard.word)}
-              className="flex h-12 w-12 items-center justify-center rounded-full bg-[#F2F2F7] text-[var(--apple-text)] transition-colors hover:bg-[rgba(0,122,255,0.12)] hover:text-[var(--apple-blue)]"
+              onClick={() => playAudio(word)}
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F2F2F7] text-[var(--apple-text)] transition-colors hover:bg-[#E5E5EA]"
               title="播放发音"
             >
-              <SoundOutlined style={{ fontSize: 22 }} />
+              <SoundOutlined style={{ fontSize: 14 }} />
             </button>
-            <Popconfirm
-              title="移出背词列表？"
-              description="今后不再在此计划中复习该单词。"
-              onConfirm={handleDelete}
-            >
-              <Button
-                type="text"
-                size="small"
-                icon={<DeleteOutlined />}
-                className="text-[var(--apple-text-tertiary)]"
-              >
-                移除
-              </Button>
-            </Popconfirm>
           </div>
+          <Popconfirm
+            title="加入「已学会」？"
+            description="今后不再在此计划中复习该单词。"
+            onConfirm={handleDelete}
+            okText="确认"
+            cancelText="取消"
+          >
+            <button
+              type="button"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F2F2F7] text-[var(--apple-text-tertiary)] transition-colors hover:bg-[#E5E5EA] hover:text-[var(--apple-text)]"
+              title="加入「已学会」"
+            >
+              <CloseOutlined style={{ fontSize: 14 }} />
+            </button>
+          </Popconfirm>
         </div>
 
-        {/* Rating buttons */}
-        <div className="mt-6 grid grid-cols-3 gap-3">
-          {RATING_OPTIONS.map((opt) => {
-            const active = pendingRating === opt.rating
-            return (
-              <button
-                key={opt.rating}
-                type="button"
-                onClick={() => handleRate(opt.rating)}
-                disabled={submitting}
-                className={`rounded-2xl border px-3 py-3 text-base font-semibold transition-all ${opt.cls} ${opt.border} ${
-                  active ? 'ring-2 ring-offset-2 ring-[rgba(0,122,255,0.3)]' : ''
-                } ${submitting ? 'opacity-60' : ''}`}
-              >
-                {opt.label}
-              </button>
-            )
-          })}
+        <div className="mt-4">
+          {lookupLoading && !lookupResult ? (
+            <Skeleton active paragraph={{ rows: 6 }} />
+          ) : lookupResult ? (
+            <WordDetailCard
+              result={lookupResult}
+              onJumpPhrase={handleJumpPhrase}
+              hideHeader
+            />
+          ) : (
+            <div className="text-center text-sm text-[var(--apple-text-secondary)]">
+              暂无释义数据
+            </div>
+          )}
         </div>
+      </div>
 
-        {/* Definition (expanded after 模糊 / 不会, or via toggle) */}
-        {!expanded && (
+      <div className="flex gap-3 px-5 pb-5 pt-2">
+        {lastRating === 'know' && (
           <button
             type="button"
-            onClick={() => setExpanded(true)}
-            className="mt-4 w-full rounded-xl bg-[#F9F9FB] px-4 py-2.5 text-sm text-[var(--apple-text-secondary)] transition-colors hover:bg-[#F2F2F7]"
+            onClick={handleMarkWrong}
+            className="h-12 flex-[0_0_auto] rounded-[14px] bg-[rgba(255,59,48,0.1)] px-5 text-[15px] font-semibold text-[var(--apple-red)] transition-colors hover:bg-[rgba(255,59,48,0.18)]"
           >
-            查看释义
+            记错了
           </button>
         )}
+        <button
+          type="button"
+          onClick={handleNext}
+          className="h-12 flex-1 rounded-[14px] bg-[var(--apple-blue)] text-[17px] font-semibold text-white transition-all hover:opacity-90"
+        >
+          下一个
+        </button>
+      </div>
+    </div>
+  )
 
-        {expanded && (
-          <div className="mt-6 border-t border-[rgba(0,0,0,0.06)] pt-5">
-            {lookupLoading ? (
-              <div className="flex justify-center py-6">
-                <Spin />
-              </div>
-            ) : lookupResult ? (
-              <WordDetailCard
-                result={lookupResult}
-                onJumpPhrase={handleJumpPhrase}
-                hideHeader
+  return (
+    <div className="page-fade-in">
+      <div className="sticky top-0 z-10 -mx-4 mb-3 border-b border-[rgba(0,0,0,0.04)] bg-[var(--apple-bg)]/85 px-4 py-2 backdrop-blur-md">
+        <div className="mx-auto flex max-w-md items-center justify-between gap-3">
+          <Button
+            type="text"
+            icon={<ArrowLeftOutlined />}
+            onClick={() => navigate('/study')}
+            className="text-[var(--apple-text-secondary)]"
+          >
+            返回
+          </Button>
+          <div className="flex flex-1 items-center gap-2 px-1">
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#E5E5EA]">
+              <div
+                className="h-full rounded-full bg-[var(--apple-blue)] transition-all duration-300"
+                style={{ width: `${progressPct}%` }}
               />
-            ) : (
-              <div className="text-center text-sm text-[var(--apple-text-secondary)]">
-                暂无释义数据
-              </div>
-            )}
-
-            {pendingRating !== null && (
-              <div className="mt-5 flex justify-end">
-                <Button
-                  type="primary"
-                  size="large"
-                  className="rounded-xl"
-                  onClick={goNext}
-                >
-                  下一个
-                </Button>
-              </div>
-            )}
+            </div>
+            <span className="shrink-0 text-xs font-medium text-[var(--apple-text-secondary)]">
+              {progressText}
+            </span>
           </div>
-        )}
+        </div>
+      </div>
+
+      <div
+        ref={flipCardWrapRef}
+        className="mx-auto mb-6 mt-4 max-w-md px-4"
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+      >
+        <FlipCard
+          flipped={flipped}
+          front={front}
+          back={back}
+          className="block w-full h-[calc(100vh-180px)] min-h-[480px] max-h-[640px]"
+        />
       </div>
     </div>
   )

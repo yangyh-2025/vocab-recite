@@ -22,7 +22,7 @@ from services.auth import generate_numeric_code
 
 logger = logging.getLogger(__name__)
 
-PURPOSES = {"register", "reset", "delete_account", "rebind"}
+PURPOSES = {"register", "reset", "delete_account", "rebind", "change_password"}
 
 CODE_TTL_SECONDS = 5 * 60
 RESEND_COOLDOWN_SECONDS = 60

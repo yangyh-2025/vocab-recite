@@ -39,6 +39,8 @@ export interface CaptchaSettings {
   enabled: boolean;
 }
 
+export type ActivationCodeValueType = 'days' | 'points';
+
 export interface ActivationCodeOut {
   id: number;
   code: string;
@@ -50,24 +52,34 @@ export interface ActivationCodeOut {
   batch_id?: string | null;
   description?: string | null;
   created_at?: string;
+  value_type?: ActivationCodeValueType;
+  points?: number;
 }
 
 export interface ActivationCodeCreate {
   code: string;
-  days: number;
+  days?: number;
   max_uses?: number | null;
   description?: string | null;
+  value_type?: ActivationCodeValueType;
+  points?: number;
 }
 
 export interface ActivationCodeBatchCreate {
-  days: number;
+  days?: number;
   quantity: number;
   description?: string | null;
+  value_type?: ActivationCodeValueType;
+  points?: number;
 }
 
 export interface ActivationCodeBatchResult {
   batch_id: string;
   codes: ActivationCodeOut[];
+  // Local-only flag (filled by frontend after submit) so the batch result
+  // modal can render days vs points labels — backend returns just strings.
+  value_type?: ActivationCodeValueType;
+  face_value?: number;
 }
 
 export interface ActivationCodeUpdate {

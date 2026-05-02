@@ -8,6 +8,7 @@ import {
   Form,
   Input,
   InputNumber,
+  Radio,
   Switch,
   Typography,
   Tag,
@@ -28,12 +29,22 @@ import { api, API_BASE } from '../../lib/api';
 import type {
   ActivationCodeOut,
   ActivationCodeBatchResult,
+  ActivationCodeValueType,
 } from '../../types/admin';
 
 const { Title, Text } = Typography;
 const { TextArea } = Input;
 
 const PAGE_SIZE = 50;
+
+const formatFaceValue = (
+  valueType: ActivationCodeValueType | undefined,
+  days: number,
+  points: number,
+): string => {
+  if (valueType === 'points') return `${points} 积分`;
+  return `${days} 天`;
+};
 
 export default function Codes() {
   const [list, setList] = useState<ActivationCodeOut[]>([]);
@@ -79,9 +90,12 @@ export default function Codes() {
   const handleCreateReusable = async () => {
     try {
       const v = await reusableForm.validateFields();
+      const valueType: ActivationCodeValueType = v.value_type ?? 'days';
       const body: Record<string, any> = {
         code: String(v.code).trim().toUpperCase(),
-        days: v.days,
+        value_type: valueType,
+        days: valueType === 'days' ? v.days : 0,
+        points: valueType === 'points' ? v.points : 0,
       };
       if (v.max_uses) body.max_uses = v.max_uses;
       if (v.description) body.description = v.description;
@@ -100,8 +114,21 @@ export default function Codes() {
   const handleCreateBatch = async () => {
     try {
       const v = await batchForm.validateFields();
-      const res = await api.post<ActivationCodeBatchResult>('/api/admin/codes/batch', v);
-      setBatchResult(res.data);
+      const valueType: ActivationCodeValueType = v.value_type ?? 'days';
+      const body: Record<string, any> = {
+        quantity: v.quantity,
+        value_type: valueType,
+        days: valueType === 'days' ? v.days : 0,
+        points: valueType === 'points' ? v.points : 0,
+      };
+      if (v.description) body.description = v.description;
+      const res = await api.post<ActivationCodeBatchResult>('/api/admin/codes/batch', body);
+      const faceValue = valueType === 'days' ? Number(v.days) : Number(v.points);
+      setBatchResult({
+        ...res.data,
+        value_type: valueType,
+        face_value: faceValue,
+      });
       setBatchOpen(false);
       batchForm.resetFields();
       message.success(`已生成 ${res.data.codes.length} 个激活码`);
@@ -170,7 +197,20 @@ export default function Codes() {
           <Tag color="default">一次性</Tag>
         ),
     },
-    { title: '天数', dataIndex: 'days', key: 'days', width: 80 },
+    {
+      title: '兑换类型',
+      dataIndex: 'value_type',
+      key: 'value_type',
+      width: 96,
+      render: (v: ActivationCodeValueType | undefined) =>
+        v === 'points' ? <Tag color="gold">积分</Tag> : <Tag color="blue">会员</Tag>,
+    },
+    {
+      title: '面值',
+      key: 'face_value',
+      width: 110,
+      render: (_, r) => formatFaceValue(r.value_type, r.days ?? 0, r.points ?? 0),
+    },
     {
       title: '已用 / 上限',
       key: 'usage',
@@ -259,6 +299,13 @@ export default function Codes() {
     document.body.removeChild(a);
   };
 
+  const renderBatchSummary = (br: ActivationCodeBatchResult): string => {
+    const count = br.codes.length;
+    const face = br.face_value ?? 0;
+    if (br.value_type === 'points') return `${face} 积分 × ${count} 张`;
+    return `${face} 天 × ${count} 张`;
+  };
+
   return (
     <div>
       <div
@@ -320,7 +367,7 @@ export default function Codes() {
           dataSource={list}
           columns={columns}
           pagination={false}
-          scroll={{ x: 1100 }}
+          scroll={{ x: 1200 }}
           size="middle"
         />
 
@@ -364,12 +411,39 @@ export default function Codes() {
           >
             <Input placeholder="如 WELCOME2026" maxLength={64} />
           </Form.Item>
+          <Form.Item name="value_type" label="兑换类型" initialValue="days">
+            <Radio.Group
+              options={[
+                { label: '会员天数', value: 'days' },
+                { label: '积分', value: 'points' },
+              ]}
+              optionType="button"
+              buttonStyle="solid"
+            />
+          </Form.Item>
           <Form.Item
-            label="天数"
-            name="days"
-            rules={[{ required: true, message: '请输入天数' }]}
+            noStyle
+            shouldUpdate={(prev, next) => prev.value_type !== next.value_type}
           >
-            <InputNumber min={1} max={10000} style={{ width: '100%' }} />
+            {({ getFieldValue }) =>
+              getFieldValue('value_type') === 'points' ? (
+                <Form.Item
+                  label="积分数量"
+                  name="points"
+                  rules={[{ required: true, message: '请输入积分数量' }]}
+                >
+                  <InputNumber min={1} max={1000000} style={{ width: '100%' }} />
+                </Form.Item>
+              ) : (
+                <Form.Item
+                  label="会员天数"
+                  name="days"
+                  rules={[{ required: true, message: '请输入天数' }]}
+                >
+                  <InputNumber min={1} max={10000} style={{ width: '100%' }} />
+                </Form.Item>
+              )
+            }
           </Form.Item>
           <Form.Item label="使用上限（留空为不限）" name="max_uses">
             <InputNumber min={1} max={1000000} style={{ width: '100%' }} />
@@ -390,12 +464,39 @@ export default function Codes() {
         okText="生成"
       >
         <Form form={batchForm} layout="vertical" preserve={false}>
+          <Form.Item name="value_type" label="兑换类型" initialValue="days">
+            <Radio.Group
+              options={[
+                { label: '会员天数', value: 'days' },
+                { label: '积分', value: 'points' },
+              ]}
+              optionType="button"
+              buttonStyle="solid"
+            />
+          </Form.Item>
           <Form.Item
-            label="天数"
-            name="days"
-            rules={[{ required: true, message: '请输入天数' }]}
+            noStyle
+            shouldUpdate={(prev, next) => prev.value_type !== next.value_type}
           >
-            <InputNumber min={1} max={10000} style={{ width: '100%' }} />
+            {({ getFieldValue }) =>
+              getFieldValue('value_type') === 'points' ? (
+                <Form.Item
+                  label="积分数量"
+                  name="points"
+                  rules={[{ required: true, message: '请输入积分数量' }]}
+                >
+                  <InputNumber min={1} max={1000000} style={{ width: '100%' }} />
+                </Form.Item>
+              ) : (
+                <Form.Item
+                  label="会员天数"
+                  name="days"
+                  rules={[{ required: true, message: '请输入天数' }]}
+                >
+                  <InputNumber min={1} max={10000} style={{ width: '100%' }} />
+                </Form.Item>
+              )
+            }
           </Form.Item>
           <Form.Item
             label="数量"
@@ -412,7 +513,11 @@ export default function Codes() {
 
       {/* Batch result modal */}
       <Modal
-        title={`批次生成结果 (${batchResult?.codes.length ?? 0} 个)`}
+        title={
+          batchResult
+            ? `批次生成结果 (${renderBatchSummary(batchResult)})`
+            : '批次生成结果'
+        }
         open={!!batchResult}
         onCancel={() => setBatchResult(null)}
         footer={[
@@ -436,7 +541,9 @@ export default function Codes() {
             <TextArea
               readOnly
               rows={12}
-              value={batchResult.codes.map((c) => c.code).join('\n')}
+              value={batchResult.codes
+                .map((c) => (typeof c === 'string' ? c : c.code))
+                .join('\n')}
               style={{ fontFamily: 'ui-monospace, SFMono-Regular, monospace' }}
             />
           </>

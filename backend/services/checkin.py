@@ -24,7 +24,9 @@ friendly ``ValueError`` when the user has already checked in today.
 from __future__ import annotations
 
 import logging
+from calendar import monthrange
 from datetime import date, timedelta
+from datetime import date as _date
 from typing import Optional
 from zoneinfo import ZoneInfo
 
@@ -255,4 +257,86 @@ async def perform_checkin(user_id: int) -> dict:
         "days_granted": days_granted,
         "message": message,
         "next_milestone": _next_milestone(streak_day),
+    }
+
+
+async def get_calendar(user_id: int, year: int, month: int) -> dict:
+    """Return month-grid check-in calendar plus today's reward preview.
+
+    Shape::
+        {
+            'month': 'YYYY-MM',
+            'today': 'YYYY-MM-DD',
+            'days': [
+                {'date': 'YYYY-MM-DD', 'checked': bool, 'days_granted': int,
+                 'is_milestone': bool, 'is_today': bool, 'is_future': bool},
+                ...
+            ],
+            'current_streak': int,
+            'checked_in_today': bool,
+            'today_reward_days': int,
+            'next_milestone': int | None,
+            'days_to_next': int | None,
+        }
+    """
+    today_str = _today_shanghai_date().isoformat()
+    first = _date(year, month, 1)
+    last_day = monthrange(year, month)[1]
+    last = _date(year, month, last_day)
+
+    async with get_db() as db:
+        async with db.execute(
+            """
+            SELECT checkin_date, streak_day, days_granted FROM user_checkins
+            WHERE user_id = ? AND checkin_date BETWEEN ? AND ?
+            """,
+            (user_id, first.isoformat(), last.isoformat()),
+        ) as cur:
+            rows = await cur.fetchall()
+    by_date = {r["checkin_date"]: r for r in rows}
+
+    days: list[dict] = []
+    for d in range(1, last_day + 1):
+        ds = _date(year, month, d).isoformat()
+        row = by_date.get(ds)
+        checked = row is not None
+        days_granted = int(row["days_granted"] or 0) if row else 0
+        is_milestone = bool(row and int(row["streak_day"] or 0) in REWARD_TABLE)
+        is_today = ds == today_str
+        is_future = ds > today_str
+        days.append(
+            {
+                "date": ds,
+                "checked": checked,
+                "days_granted": days_granted,
+                "is_milestone": is_milestone,
+                "is_today": is_today,
+                "is_future": is_future,
+            }
+        )
+
+    status = await get_checkin_status(user_id)
+    current_streak = int(status.get("current_streak", 0))
+    checked_in_today = bool(status.get("checked_in_today", False))
+    next_milestone = status.get("next_milestone")
+
+    # Reward the user would get if they checked in right now.
+    next_streak = current_streak + (0 if checked_in_today else 1)
+    today_reward_days = REWARD_TABLE.get(next_streak, 0)
+
+    days_to_next: Optional[int] = None
+    if isinstance(next_milestone, int):
+        # Days remaining = next_milestone - effective streak (already-counted today).
+        effective = current_streak if checked_in_today else current_streak
+        days_to_next = max(0, next_milestone - effective)
+
+    return {
+        "month": f"{year:04d}-{month:02d}",
+        "today": today_str,
+        "days": days,
+        "current_streak": current_streak,
+        "checked_in_today": checked_in_today,
+        "today_reward_days": today_reward_days,
+        "next_milestone": next_milestone,
+        "days_to_next": days_to_next,
     }

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Card, Table, Space, message, Button, Popconfirm } from 'antd'
-import { EyeOutlined, DeleteOutlined } from '@ant-design/icons'
+import { EyeOutlined, DeleteOutlined, BookOutlined } from '@ant-design/icons'
 import { articleApi } from '../services/api'
 
 interface ArticleItem {
@@ -156,25 +156,34 @@ export default function History() {
           <span className="text-lg font-semibold">历史记录</span>
         }
         extra={
-          selectedCount > 0 && (
-            <Popconfirm
-              title="确认批量删除"
-              description={`确定要删除选中的 ${selectedCount} 篇文章吗？`}
-              onConfirm={() => handleDelete(selectedRowKeys as number[])}
-              okText="删除"
-              cancelText="取消"
-              okButtonProps={{ danger: true, loading: deleting }}
+          <Space>
+            <Button
+              icon={<BookOutlined />}
+              onClick={() => navigate('/words')}
+              className="rounded-xl"
             >
-              <Button
-                danger
-                icon={<DeleteOutlined />}
-                loading={deleting}
-                className="rounded-xl"
+              返回单词库
+            </Button>
+            {selectedCount > 0 && (
+              <Popconfirm
+                title="确认批量删除"
+                description={`确定要删除选中的 ${selectedCount} 篇文章吗？`}
+                onConfirm={() => handleDelete(selectedRowKeys as number[])}
+                okText="删除"
+                cancelText="取消"
+                okButtonProps={{ danger: true, loading: deleting }}
               >
-                删除选中 ({selectedCount})
-              </Button>
-            </Popconfirm>
-          )
+                <Button
+                  danger
+                  icon={<DeleteOutlined />}
+                  loading={deleting}
+                  className="rounded-xl"
+                >
+                  删除选中 ({selectedCount})
+                </Button>
+              </Popconfirm>
+            )}
+          </Space>
         }
       >
         <Table

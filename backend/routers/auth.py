@@ -30,6 +30,7 @@ from models import (
     ChangePasswordRequest,
     DeleteAccountRequest,
     LoginRequest,
+    RecoverPasswordRequest,
     RegisterRequest,
     ResetPasswordRequest,
     SendCodeRequest,
@@ -39,7 +40,7 @@ from models import (
 from services import captcha_service, email_service, verification
 from services import referral as referral_service
 from services.auth import create_access_token, hash_password, verify_password
-from services.membership import apply_easter_egg, get_membership_status, start_trial
+from services.membership import apply_easter_egg, get_membership_status
 from services.validators import (
     is_email_domain_allowed,
     is_phone_prefix_allowed,
@@ -104,6 +105,7 @@ async def _user_to_self(row: dict) -> UserSelf:
         member_days_left=int(status["days_left"]),
         has_used_trial=bool(row.get("has_used_trial") or 0),
         has_easter_egg_used=bool(row.get("has_easter_egg_used") or 0),
+        points=int(row.get("points") or 0),
         must_change_password=bool(row.get("must_change_password") or 0),
         created_at=row.get("created_at"),
     )
@@ -202,6 +204,12 @@ async def send_code(
                 if row and int(row["id"]) != int(current["id"]):
                     raise HTTPException(status_code=400, detail="该邮箱已被其他账号绑定")
 
+    elif payload.purpose == "change_password":
+        if not current:
+            raise HTTPException(status_code=401, detail="未登录")
+        if (current.get("email") or "").strip().lower() != email:
+            raise HTTPException(status_code=400, detail="邮箱与账号不匹配")
+
     # Pre-check rate limits before issuing the code so the user gets a clean
     # 429 with the Chinese reason rather than an opaque RuntimeError.
     ok, reason = await email_service.can_send_email(email, ip)
@@ -299,14 +307,14 @@ async def register(payload: RegisterRequest, request: Request) -> TokenResponse:
         except Exception as exc:
             logger.warning("apply_easter_egg failed user=%s: %s", user_id, exc)
 
-    # Invite-code path: skip the 7-day trial and grant 14 days to both sides.
-    applied_referral = False
+    # Invite-code path: grant 7 days of membership to both inviter and invitee.
+    # No trial is granted here — the trial path was removed in favour of the
+    # referral mechanic. Failures must not block registration.
     if payload.invite_code:
         try:
             await referral_service.apply_invite_code(
                 user_id, payload.invite_code.strip().upper()
             )
-            applied_referral = True
         except ValueError as exc:
             logger.warning(
                 "apply_invite_code failed user=%s code=%s: %s",
@@ -314,12 +322,6 @@ async def register(payload: RegisterRequest, request: Request) -> TokenResponse:
             )
         except Exception as exc:
             logger.warning("apply_invite_code unexpected error user=%s: %s", user_id, exc)
-
-    if not applied_referral:
-        try:
-            await start_trial(user_id)
-        except Exception as exc:
-            logger.warning("start_trial failed user=%s: %s", user_id, exc)
 
     user_row = await _load_user(user_id)
     if not user_row:
@@ -416,19 +418,28 @@ async def me(current: dict = Depends(get_current_user)) -> UserSelf:
 @router.post("/change-password")
 async def change_password(
     payload: ChangePasswordRequest,
+    request: Request,
     current: dict = Depends(get_current_user),
 ):
-    async with get_db() as db:
-        async with db.execute(
-            "SELECT password_hash FROM users WHERE id = ?", (current["id"],)
-        ) as cur:
-            row = await cur.fetchone()
-        if not row or not verify_password(payload.old_password, row["password_hash"]):
-            raise HTTPException(status_code=400, detail="原密码错误")
+    ip = get_client_ip(request)
+    await _verify_captcha_or_400(payload.captcha_session, payload.captcha_code, ip)
 
+    email_lower = payload.email.strip().lower()
+    if email_lower != (current.get("email") or "").strip().lower():
+        raise HTTPException(status_code=400, detail="邮箱与账号不匹配")
+
+    phone_input = (payload.phone or "").strip()
+    phone_current = (current.get("phone") or "").strip()
+    if phone_input != phone_current:
+        raise HTTPException(status_code=400, detail="手机号与账号不匹配")
+
+    if not await verification.verify_code(email_lower, payload.code, "change_password"):
+        raise HTTPException(status_code=400, detail="验证码无效或已过期")
+
+    async with get_db() as db:
         await db.execute(
             "UPDATE users SET password_hash = ?, "
-            "token_version = token_version + 1, "
+            "token_version = COALESCE(token_version, 0) + 1, "
             "must_change_password = 0 "
             "WHERE id = ?",
             (hash_password(payload.new_password), current["id"]),
@@ -436,6 +447,40 @@ async def change_password(
         await db.commit()
 
     logger.info("change_password user=%s", current["id"])
+    return {"success": True}
+
+
+# ---------------------------------------------------------------------------
+# Recover password (authenticated — uses 'reset' purpose code, no phone check)
+# ---------------------------------------------------------------------------
+
+@router.post("/recover-password")
+async def recover_password(
+    payload: RecoverPasswordRequest,
+    request: Request,
+    current: dict = Depends(get_current_user),
+):
+    ip = get_client_ip(request)
+    await _verify_captcha_or_400(payload.captcha_session, payload.captcha_code, ip)
+
+    email_lower = payload.email.strip().lower()
+    if email_lower != (current.get("email") or "").strip().lower():
+        raise HTTPException(status_code=400, detail="邮箱与账号不匹配")
+
+    if not await verification.verify_code(email_lower, payload.code, "reset"):
+        raise HTTPException(status_code=400, detail="验证码无效或已过期")
+
+    async with get_db() as db:
+        await db.execute(
+            "UPDATE users SET password_hash = ?, "
+            "token_version = COALESCE(token_version, 0) + 1, "
+            "must_change_password = 0 "
+            "WHERE id = ?",
+            (hash_password(payload.new_password), current["id"]),
+        )
+        await db.commit()
+
+    logger.info("recover_password user=%s", current["id"])
     return {"success": True}
 
 

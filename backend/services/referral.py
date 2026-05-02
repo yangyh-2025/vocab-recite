@@ -5,8 +5,9 @@ ambiguous characters removed). The code is generated lazily on first request.
 
 When a new user registers with someone else's code:
 - ``users.referred_by`` records the inviter.
-- Both the new user and the inviter receive ``REFERRAL_DAYS`` (14) days via
-  :func:`services.membership.grant_days` with ``source='referral'``.
+- Both the new user and the inviter receive ``REFERRAL_DAYS`` (7) days of
+  membership via :func:`services.membership.grant_days` with ``source='referral'``.
+- A row is appended to ``referral_log`` for stats / audit.
 - The 7-day trial is **not** granted to the new user (caller decides).
 """
 
@@ -17,12 +18,11 @@ import secrets
 from typing import Optional
 
 from database import get_db
-from services.membership import grant_days
 
 logger = logging.getLogger(__name__)
 
 
-REFERRAL_DAYS = 14
+REFERRAL_DAYS = 7
 _CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # 去除 0/O/1/I/L 等易混字符
 _CODE_LEN = 8
 _MAX_GEN_ATTEMPTS = 8
@@ -72,7 +72,7 @@ async def get_or_create_invite_code(user_id: int) -> str:
 
 
 async def apply_invite_code(new_user_id: int, code: str) -> dict:
-    """Apply ``code`` for ``new_user_id``. Grants 14 days to both sides.
+    """Apply ``code`` for ``new_user_id``. Grants ``REFERRAL_DAYS`` days to both sides.
 
     Raises ``ValueError`` for any business-rule violation (unknown code,
     self-referral, already referred). The caller decides how to surface the
@@ -110,13 +110,23 @@ async def apply_invite_code(new_user_id: int, code: str) -> dict:
         )
         await db.commit()
 
-    # Grant days outside the connection above so grant_days can manage its own.
-    await grant_days(new_user_id, REFERRAL_DAYS, "referral", ref_id=str(inviter_id))
-    await grant_days(inviter_id, REFERRAL_DAYS, "referral", ref_id=str(new_user_id))
+    # Grant membership days outside the connection above so grant_days can
+    # manage its own transaction.
+    from services import membership
+    await membership.grant_days(new_user_id, REFERRAL_DAYS, "referral", ref_id=str(inviter_id))
+    await membership.grant_days(inviter_id, REFERRAL_DAYS, "referral", ref_id=str(new_user_id))
+
+    # Append referral_log rows (one per side) for audit / stats.
+    async with get_db() as db:
+        await db.execute(
+            "INSERT INTO referral_log (inviter_id, invitee_id, days_granted) VALUES (?, ?, ?)",
+            (inviter_id, new_user_id, REFERRAL_DAYS),
+        )
+        await db.commit()
 
     logger.info(
-        "apply_invite_code inviter=%s new_user=%s code=%s",
-        inviter_id, new_user_id, code,
+        "apply_invite_code inviter=%s new_user=%s code=%s days=%s",
+        inviter_id, new_user_id, code, REFERRAL_DAYS,
     )
     return {"inviter_id": inviter_id, "days_granted": REFERRAL_DAYS}
 
@@ -144,8 +154,8 @@ async def get_referral_stats(user_id: int) -> dict:
             count_row = await cur.fetchone()
 
         async with db.execute(
-            "SELECT COALESCE(SUM(days), 0) AS total FROM membership_grants "
-            "WHERE user_id = ? AND source = 'referral'",
+            "SELECT COALESCE(SUM(days_granted), 0) AS total FROM referral_log "
+            "WHERE inviter_id = ?",
             (user_id,),
         ) as cur:
             total_row = await cur.fetchone()

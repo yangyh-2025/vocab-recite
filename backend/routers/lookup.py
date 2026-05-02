@@ -12,7 +12,7 @@ from database import get_db
 from deps import get_client_ip, get_optional_user
 from models import LookupRequest
 from services.llm import lookup_word
-from services.tasks import auto_check_and_grant
+from services.tasks import auto_check_and_claim
 from services.tts import generate_tts_audio
 
 logger = logging.getLogger(__name__)
@@ -28,9 +28,9 @@ def _today_utc() -> str:
 
 async def _safe_auto_check(user_id: int) -> None:
     try:
-        await auto_check_and_grant(user_id)
+        await auto_check_and_claim(user_id)
     except Exception as exc:
-        logger.warning("auto_check_and_grant failed for user=%s: %s", user_id, exc)
+        logger.warning("auto_check_and_claim failed for user=%s: %s", user_id, exc)
 
 
 async def _guest_daily_limit() -> int:
@@ -81,6 +81,11 @@ async def _bump_user_lookup_count(user_id: int) -> None:
             (user_id,),
         )
         await db.commit()
+    try:
+        from services import daily_stats
+        await daily_stats.incr_stat(user_id, "lookup_count")
+    except Exception as exc:
+        logger.warning("daily_stats lookup hook failed: %s", exc)
 
 
 async def _enforce_quota(

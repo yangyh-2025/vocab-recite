@@ -7,27 +7,27 @@ import {
   Select,
   Button,
   message,
-  Modal,
   Tag,
   Typography,
   Space,
-  Divider,
   Progress,
+  Popconfirm,
 } from 'antd'
 import {
   CrownOutlined,
   GiftOutlined,
   LogoutOutlined,
-  DeleteOutlined,
-  LockOutlined,
   ReadOutlined,
+  RightOutlined,
+  SafetyOutlined,
+  SwapOutlined,
 } from '@ant-design/icons'
 import { api, UserSelf } from '../lib/api'
 import { useAuth } from '../contexts/AuthContext'
 import { studyApi } from '../services/api'
 import type { StudyProgress } from '../types'
 
-const { Title, Text } = Typography
+const { Title } = Typography
 
 const EDUCATION_STAGES = ['小学', '初中', '高中', '本科', '研究生']
 
@@ -54,17 +54,7 @@ interface ProfileFormValues {
   target_level?: string
 }
 
-interface PasswordFormValues {
-  old_password: string
-  new_password: string
-  confirm_password: string
-}
-
-interface DeleteFormValues {
-  email: string
-  phone: string
-  code: string
-}
+// ===================== Page =====================
 
 export default function Profile() {
   const auth = useAuth()
@@ -72,17 +62,9 @@ export default function Profile() {
   const user = auth.user as UserSelf
 
   const [form] = Form.useForm<ProfileFormValues>()
-  const [pwdForm] = Form.useForm<PasswordFormValues>()
-  const [delForm] = Form.useForm<DeleteFormValues>()
-
   const [avatar, setAvatar] = useState<string>(user?.avatar || '🐱')
   const [saving, setSaving] = useState(false)
   const [eggLoading, setEggLoading] = useState(false)
-  const [pwdSaving, setPwdSaving] = useState(false)
-  const [deleteOpen, setDeleteOpen] = useState(false)
-  const [delSending, setDelSending] = useState(false)
-  const [delCountdown, setDelCountdown] = useState(0)
-  const [deleting, setDeleting] = useState(false)
   const [progress, setProgress] = useState<StudyProgress | null>(null)
 
   const educationStage = Form.useWatch('learning_level', form)
@@ -99,12 +81,6 @@ export default function Profile() {
       setAvatar(user.avatar || '🐱')
     }
   }, [user, form])
-
-  useEffect(() => {
-    if (delCountdown <= 0) return
-    const t = window.setTimeout(() => setDelCountdown((c) => c - 1), 1000)
-    return () => window.clearTimeout(t)
-  }, [delCountdown])
 
   useEffect(() => {
     if (!user) return
@@ -153,55 +129,6 @@ export default function Profile() {
     }
   }
 
-  const handleChangePassword = async (values: PasswordFormValues) => {
-    setPwdSaving(true)
-    try {
-      await api.post('/api/auth/change-password', {
-        old_password: values.old_password,
-        new_password: values.new_password,
-      })
-      message.success('密码修改成功，请重新登录')
-      pwdForm.resetFields()
-      await auth.logout()
-      navigate('/login', { replace: true })
-    } catch (err: any) {
-      message.error(err?.response?.data?.detail || err?.message || '修改失败')
-    } finally {
-      setPwdSaving(false)
-    }
-  }
-
-  const handleSendDeleteCode = async () => {
-    try {
-      await delForm.validateFields(['email'])
-      const email = delForm.getFieldValue('email')
-      setDelSending(true)
-      await api.post('/api/auth/send-code', { email, purpose: 'delete_account' })
-      message.success('验证码已发送')
-      setDelCountdown(60)
-    } catch (err: any) {
-      if (err?.errorFields) return
-      message.error(err?.response?.data?.detail || err?.message || '发送失败')
-    } finally {
-      setDelSending(false)
-    }
-  }
-
-  const handleDeleteAccount = async (values: DeleteFormValues) => {
-    setDeleting(true)
-    try {
-      await api.post('/api/auth/delete-account', values)
-      message.warning('账户已注销')
-      setDeleteOpen(false)
-      await auth.logout()
-      navigate('/', { replace: true })
-    } catch (err: any) {
-      message.error(err?.response?.data?.detail || err?.message || '注销失败')
-    } finally {
-      setDeleting(false)
-    }
-  }
-
   const handleLogout = async () => {
     await auth.logout()
     navigate('/login', { replace: true })
@@ -209,6 +136,23 @@ export default function Profile() {
 
   const handleEducationStageChange = () => {
     form.setFieldValue('grade', undefined)
+  }
+
+  const handleAbandon = async () => {
+    try {
+      await studyApi.abandonPlan()
+      message.success('已放弃当前计划')
+      setProgress((prev) =>
+        prev
+          ? {
+              ...prev,
+              plan: null,
+            }
+          : null,
+      )
+    } catch {
+      message.error('操作失败')
+    }
   }
 
   if (!user) return null
@@ -250,15 +194,17 @@ export default function Profile() {
             <Button onClick={() => navigate('/membership')} icon={<CrownOutlined />}>
               会员中心
             </Button>
-            <Button onClick={handleLogout} icon={<LogoutOutlined />}>
-              退出登录
-            </Button>
           </Space>
         </div>
       </Card>
 
       {/* Learning progress */}
-      <StudyProgressCard progress={progress} onGo={() => navigate('/study')} />
+      <StudyProgressCard
+        progress={progress}
+        onGo={() => navigate('/study')}
+        onAbandon={handleAbandon}
+        onChangeBook={() => navigate('/study')}
+      />
 
       {/* Profile form */}
       <Card title={<span className="text-base font-semibold">个人资料</span>} style={{ borderRadius: 20 }}>
@@ -354,144 +300,44 @@ export default function Profile() {
         </Form>
       </Card>
 
-      {/* Change password */}
-      <Card title={<span className="text-base font-semibold">修改密码</span>} style={{ borderRadius: 20 }}>
-        <Form<PasswordFormValues>
-          form={pwdForm}
-          layout="vertical"
-          onFinish={handleChangePassword}
-          requiredMark={false}
-        >
-          <Form.Item
-            label="当前密码"
-            name="old_password"
-            rules={[{ required: true, message: '请输入当前密码' }]}
-          >
-            <Input.Password prefix={<LockOutlined style={{ color: '#A1A1A6' }} />} />
-          </Form.Item>
-          <Form.Item
-            label="新密码"
-            name="new_password"
-            rules={[
-              { required: true, message: '请输入新密码' },
-              { min: 6, message: '密码至少 6 位' },
-            ]}
-          >
-            <Input.Password prefix={<LockOutlined style={{ color: '#A1A1A6' }} />} />
-          </Form.Item>
-          <Form.Item
-            label="确认新密码"
-            name="confirm_password"
-            dependencies={['new_password']}
-            rules={[
-              { required: true, message: '请再次输入新密码' },
-              ({ getFieldValue }) => ({
-                validator(_, v) {
-                  if (!v || getFieldValue('new_password') === v) return Promise.resolve()
-                  return Promise.reject(new Error('两次输入的密码不一致'))
-                },
-              }),
-            ]}
-          >
-            <Input.Password prefix={<LockOutlined style={{ color: '#A1A1A6' }} />} />
-          </Form.Item>
-          <Form.Item style={{ marginBottom: 0 }}>
-            <Button type="primary" htmlType="submit" loading={pwdSaving}>
-              修改密码
-            </Button>
-            <Text type="secondary" style={{ marginLeft: 12, fontSize: 12 }}>
-              修改成功后会自动退出登录
-            </Text>
-          </Form.Item>
-        </Form>
-      </Card>
-
-      {/* Danger zone */}
-      <Card style={{ borderRadius: 20, borderTop: '3px solid #FF3B30' }}>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <div className="font-semibold text-[var(--apple-red)]">注销账户</div>
-            <div className="mt-1 text-sm text-[var(--apple-text-secondary)]">
-              注销后账户数据将被永久删除，无法恢复
-            </div>
-          </div>
-          <Button danger icon={<DeleteOutlined />} onClick={() => setDeleteOpen(true)}>
-            注销账户
-          </Button>
-        </div>
-      </Card>
-
-      <Modal
-        title={<span className="text-[var(--apple-red)]">确认注销账户</span>}
-        open={deleteOpen}
-        onCancel={() => setDeleteOpen(false)}
-        footer={null}
-        destroyOnClose
+      {/* Privacy & Security entry */}
+      <Card
+        style={{ borderRadius: 20 }}
+        bodyStyle={{ padding: '8px 16px' }}
       >
-        <Form<DeleteFormValues>
-          form={delForm}
-          layout="vertical"
-          onFinish={handleDeleteAccount}
-          requiredMark={false}
+        <button
+          type="button"
+          onClick={() => navigate('/profile/security')}
+          className="flex w-full items-center justify-between px-1 py-3 text-left transition-colors hover:bg-[rgba(0,0,0,0.03)]"
         >
-          <p className="mb-4 text-sm text-[var(--apple-text-secondary)]">
-            请填写以下信息以验证身份。注销后所有数据无法恢复。
-          </p>
-          <Form.Item
-            label="邮箱"
-            name="email"
-            rules={[
-              { required: true, message: '请输入邮箱' },
-              { type: 'email', message: '邮箱格式不正确' },
-            ]}
-          >
-            <Input placeholder="账户邮箱" />
-          </Form.Item>
-          <Form.Item
-            label="手机号"
-            name="phone"
-            rules={[{ required: true, message: '请输入手机号' }, { pattern: /^1\d{10}$/, message: '手机号格式错误' }]}
-          >
-            <Input placeholder="账户绑定的手机号" maxLength={11} />
-          </Form.Item>
-          <Form.Item label="邮箱验证码" required>
-            <div className="flex items-center gap-2">
-              <Form.Item
-                name="code"
-                noStyle
-                rules={[{ required: true, message: '请输入验证码' }]}
-              >
-                <Input placeholder="6 位数字验证码" maxLength={6} />
-              </Form.Item>
-              <Button
-                onClick={handleSendDeleteCode}
-                loading={delSending}
-                disabled={delCountdown > 0}
-                style={{ width: 120, flexShrink: 0 }}
-              >
-                {delCountdown > 0 ? `${delCountdown}s` : '获取验证码'}
-              </Button>
-            </div>
-          </Form.Item>
-          <Divider />
-          <div className="flex justify-end gap-2">
-            <Button onClick={() => setDeleteOpen(false)}>取消</Button>
-            <Button danger htmlType="submit" loading={deleting}>
-              确认注销
-            </Button>
-          </div>
-        </Form>
-      </Modal>
+          <span className="flex items-center gap-3 text-[var(--apple-text)]">
+            <SafetyOutlined style={{ fontSize: 18 }} />
+            <span>隐私与安全</span>
+          </span>
+          <RightOutlined style={{ fontSize: 12, color: 'var(--apple-text-tertiary)' }} />
+        </button>
+      </Card>
+
+      {/* Footer logout */}
+      <div className="mt-6 flex items-center justify-center pb-4 text-sm">
+        <Button type="text" icon={<LogoutOutlined />} onClick={handleLogout}>
+          退出登录
+        </Button>
+      </div>
     </div>
   )
 }
 
+// ===================== Study progress (unchanged) =====================
+
 interface StudyProgressCardProps {
   progress: StudyProgress | null
   onGo: () => void
+  onAbandon?: () => void
+  onChangeBook?: () => void
 }
 
-function StudyProgressCard({ progress, onGo }: StudyProgressCardProps) {
+function StudyProgressCard({ progress, onGo, onAbandon, onChangeBook }: StudyProgressCardProps) {
   if (!progress) return null
 
   const { plan, stats, recent_sessions } = progress
@@ -607,6 +453,49 @@ function StudyProgressCard({ progress, onGo }: StudyProgressCardProps) {
               </div>
             </div>
           )}
+
+          <div className="mt-4 flex flex-wrap gap-2 border-t border-[rgba(0,0,0,0.04)] pt-4">
+            {plan ? (
+              <>
+                {onChangeBook && (
+                  <Button
+                    size="small"
+                    icon={<SwapOutlined />}
+                    onClick={onChangeBook}
+                    className="rounded-lg"
+                  >
+                    更换词书
+                  </Button>
+                )}
+                {onAbandon && (
+                  <Popconfirm
+                    title="放弃当前计划？"
+                    description="放弃后将清空当前学习进度，不可恢复。"
+                    onConfirm={onAbandon}
+                    okText="确认放弃"
+                    cancelText="取消"
+                  >
+                    <Button
+                      size="small"
+                      danger
+                      className="rounded-lg"
+                    >
+                      放弃计划
+                    </Button>
+                  </Popconfirm>
+                )}
+              </>
+            ) : (
+              <Button
+                size="small"
+                type="primary"
+                onClick={onGo}
+                className="rounded-lg"
+              >
+                去创建学习计划
+              </Button>
+            )}
+          </div>
         </>
       )}
     </Card>

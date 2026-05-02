@@ -1,4 +1,3 @@
-import { useState, useEffect, useMemo } from 'react'
 import { Routes, Route, Link, useLocation, useNavigate, Navigate, Outlet } from 'react-router-dom'
 import { ConfigProvider, Dropdown, Tag, Avatar } from 'antd'
 import type { MenuProps } from 'antd'
@@ -10,14 +9,15 @@ import {
   CrownOutlined,
   LogoutOutlined,
   ReadOutlined,
-  AppstoreOutlined,
-  DownOutlined,
+  ThunderboltOutlined,
 } from '@ant-design/icons'
 import { antdTheme } from './theme'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
 import { AdminAuthProvider } from './contexts/AdminAuthContext'
 import { RequireAuth } from './components/RequireAuth'
 import { RequireAdmin } from './components/RequireAdmin'
+import { useIsMobile } from './hooks/useIsMobile'
+import PointsBadge from './components/PointsBadge'
 import Home from './pages/Home'
 import ArticleView from './pages/ArticleView'
 import History from './pages/History'
@@ -29,6 +29,15 @@ import Register from './pages/Register'
 import ForgotPassword from './pages/ForgotPassword'
 import Profile from './pages/Profile'
 import Membership from './pages/Membership'
+import PointsCenter from './pages/PointsCenter'
+import PointsExchange from './pages/PointsExchange'
+import PointsHistory from './pages/PointsHistory'
+import SecuritySettings from './pages/security/SecuritySettings'
+import ChangePassword from './pages/security/ChangePassword'
+import RecoverPassword from './pages/security/RecoverPassword'
+import LegalTerms from './pages/security/LegalTerms'
+import LegalPrivacy from './pages/security/LegalPrivacy'
+import DeleteAccount from './pages/security/DeleteAccount'
 import AdminLogin from './pages/admin/AdminLogin'
 import AdminLayout from './pages/admin/AdminLayout'
 import AdminDashboard from './pages/admin/AdminDashboard'
@@ -48,26 +57,17 @@ interface NavItem {
   match?: string[] // additional path prefixes that should highlight this item
 }
 
-const ARTICLE_PATHS = ['/words', '/history', '/article']
+const ARTICLE_PATHS = ['/words', '/article']
 
 const desktopGroups: Array<{
   key: string
   label: string
   icon: typeof BookOutlined
-  children?: { key: string; label: string }[]
   match?: string[]
 }> = [
   { key: '/study', label: '背单词', icon: ReadOutlined, match: ['/study'] },
-  {
-    key: 'articles',
-    label: '文章背词',
-    icon: AppstoreOutlined,
-    match: ARTICLE_PATHS,
-    children: [
-      { key: '/words', label: '单词库' },
-      { key: '/history', label: '历史记录' },
-    ],
-  },
+  { key: '/words', label: '单词库', icon: BookOutlined, match: ARTICLE_PATHS },
+  { key: '/history', label: '历史记录', icon: HistoryOutlined, match: ['/history'] },
   { key: '/dictionary', label: 'AI查词', icon: SearchOutlined, match: ['/dictionary'] },
 ]
 
@@ -102,6 +102,12 @@ function UserMenu() {
       onClick: () => navigate('/profile'),
     },
     {
+      key: 'points',
+      icon: <ThunderboltOutlined />,
+      label: '积分中心',
+      onClick: () => navigate('/points'),
+    },
+    {
       key: 'membership',
       icon: <CrownOutlined />,
       label: '会员中心',
@@ -120,6 +126,7 @@ function UserMenu() {
 
   return (
     <div className="ml-auto flex items-center gap-2">
+      <PointsBadge points={user.points ?? 0} />
       <Link to="/membership">
         <Tag
           color={user.is_member ? 'gold' : undefined}
@@ -150,16 +157,16 @@ function UserMenu() {
 }
 
 function DesktopNav({ currentPath }: { currentPath: string }) {
-  const navigate = useNavigate()
-
   return (
-    <header className="glass sticky top-0 z-50 safe-area-top">
+    <header className="glass sticky top-0 z-50 safe-area-top hidden md:block">
       <div className="mx-auto max-w-6xl px-4 md:px-6">
         <div className="flex h-14 items-center">
           <Link to="/study" className="mr-8 shrink-0">
-            <span className="text-lg font-semibold tracking-tight text-[var(--apple-text)]">
-              文章背词
-            </span>
+            <img
+              src="/logo.png"
+              alt="文中背单词"
+              className="h-8 w-auto object-contain"
+            />
           </Link>
 
           <nav className="flex items-center gap-1">
@@ -171,22 +178,6 @@ function DesktopNav({ currentPath }: { currentPath: string }) {
                   ? 'bg-[rgba(0,122,255,0.08)] text-[var(--apple-blue)]'
                   : 'text-[var(--apple-text-secondary)] hover:bg-[rgba(0,0,0,0.04)] hover:text-[var(--apple-text)]'
               }`
-              if (item.children) {
-                const childItems: MenuProps['items'] = item.children.map((c) => ({
-                  key: c.key,
-                  label: c.label,
-                  onClick: () => navigate(c.key),
-                }))
-                return (
-                  <Dropdown key={item.key} menu={{ items: childItems }} placement="bottomLeft">
-                    <button className={baseCls}>
-                      <item.icon style={{ fontSize: 16 }} />
-                      <span>{item.label}</span>
-                      <DownOutlined style={{ fontSize: 10 }} />
-                    </button>
-                  </Dropdown>
-                )
-              }
               return (
                 <Link key={item.key} to={item.key} className={baseCls}>
                   <item.icon style={{ fontSize: 16 }} />
@@ -230,25 +221,7 @@ function MobileTabBar({ currentPath }: { currentPath: string }) {
 
 function MainLayout() {
   const location = useLocation()
-  const [isMobile, setIsMobile] = useState(false)
-
-  useEffect(() => {
-    const checkMobile = () => setIsMobile(window.innerWidth < 768)
-    checkMobile()
-    window.addEventListener('resize', checkMobile)
-    return () => window.removeEventListener('resize', checkMobile)
-  }, [])
-
-  const currentLabel = useMemo(() => {
-    const path = location.pathname
-    const flat = mobileNavItems.find(
-      (i) => i.key === path || pathMatches(path, i.match),
-    )
-    if (flat) return flat.label
-    if (path.startsWith('/profile')) return '个人资料'
-    if (path.startsWith('/membership')) return '会员中心'
-    return '文章背词'
-  }, [location.pathname])
+  const isMobile = useIsMobile()
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--apple-bg)]">
@@ -256,9 +229,11 @@ function MainLayout() {
 
       <div className="glass sticky top-0 z-40 md:hidden safe-area-top">
         <div className="flex h-12 items-center justify-between px-4">
-          <span className="text-base font-semibold tracking-tight text-[var(--apple-text)]">
-            {currentLabel}
-          </span>
+          <img
+            src="/logo.png"
+            alt="文中背单词"
+            className="h-6 w-auto object-contain"
+          />
           <UserMenu />
         </div>
       </div>
@@ -301,6 +276,15 @@ function App() {
               <Route path="/article/:id" element={<ArticleView />} />
               <Route path="/profile" element={<Profile />} />
               <Route path="/membership" element={<Membership />} />
+              <Route path="/points" element={<PointsCenter />} />
+              <Route path="/points/exchange" element={<PointsExchange />} />
+              <Route path="/points/history" element={<PointsHistory />} />
+              <Route path="/profile/security" element={<SecuritySettings />} />
+              <Route path="/profile/security/change-password" element={<ChangePassword />} />
+              <Route path="/profile/security/recover-password" element={<RecoverPassword />} />
+              <Route path="/profile/security/terms" element={<LegalTerms />} />
+              <Route path="/profile/security/privacy" element={<LegalPrivacy />} />
+              <Route path="/profile/security/delete-account" element={<DeleteAccount />} />
             </Route>
 
             <Route path="/admin/login" element={<AdminLogin />} />

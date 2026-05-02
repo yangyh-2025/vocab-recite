@@ -128,8 +128,8 @@ export default function Register() {
       auth.login(res.data.access_token, res.data.user)
       message.success(
         inviteCode
-          ? '注册成功！您与邀请人各得 14 天 PRO 会员'
-          : '注册成功！赠送 7 天会员体验',
+          ? '注册成功！您与邀请人各得 7 天 PRO 会员'
+          : '注册成功',
       )
       navigate('/', { replace: true })
     } catch (err: any) {
@@ -150,8 +150,8 @@ export default function Register() {
           </Title>
           <p className="mt-2 text-sm text-[var(--apple-text-secondary)]">
             {hasInviteCode
-              ? '使用邀请码注册，您与邀请人各得 14 天 PRO 会员'
-              : '注册即赠送 7 天 PRO 会员体验'}
+              ? '使用邀请码注册，您与邀请人各得 7 天 PRO 会员'
+              : '欢迎加入文章背词'}
           </p>
         </div>
 
@@ -163,8 +163,7 @@ export default function Register() {
             <GiftOutlined style={{ fontSize: 20, marginTop: 2 }} />
             <div className="text-sm leading-relaxed">
               检测到邀请码，注册后您与邀请人将各得{' '}
-              <span className="font-semibold">14 天 PRO 会员</span>
-              （替代 7 天试用）
+              <span className="font-semibold">7 天 PRO 会员</span>
             </div>
           </div>
         )}
@@ -269,7 +268,7 @@ export default function Register() {
                 <span>
                   邀请码{' '}
                   <span className="text-xs text-[var(--apple-text-secondary)]">
-                    （可选，使用邀请码可获得 14 天会员）
+                    （可选 · 填写好友邀请码，双方各得 7 天 PRO 会员）
                   </span>
                 </span>
               }

@@ -135,17 +135,31 @@ export default function AdminCachePreload() {
 
   const handleClearCache = useCallback(() => {
     Modal.confirm({
-      title: '清空所有查词缓存？',
+      title: '确认清空？',
       content:
-        '将一并清除文本缓存与音频缓存。用户下次查词将重新调用模型，请确认操作。',
+        '清空 lookup_cache 与 tts_audio_cache，操作不可撤销。用户首次查词会变慢（重新调用 LLM 与 TTS 服务）。',
       okText: '清空',
       okButtonProps: { danger: true },
       cancelText: '取消',
       onOk: async () => {
         setClearing(true)
         try {
-          await api.delete('/api/cache')
-          message.success('查词缓存已清空')
+          const res = await api.delete<{
+            success?: boolean
+            deleted_lookup?: number
+            deleted_tts?: number
+          }>('/api/cache')
+          const { deleted_lookup, deleted_tts } = res.data ?? {}
+          if (
+            typeof deleted_lookup === 'number' ||
+            typeof deleted_tts === 'number'
+          ) {
+            message.success(
+              `已清空：查词 ${deleted_lookup ?? 0} 条 · TTS ${deleted_tts ?? 0} 条`,
+            )
+          } else {
+            message.success('查词缓存已清空')
+          }
         } catch (err) {
           console.error('clear cache failed', err)
           message.error('清空缓存失败')

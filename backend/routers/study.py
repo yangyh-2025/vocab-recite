@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from database import get_db
 from deps import get_current_user
 from models import (
+    CardBatchOp,
     ReviewSubmitRequest,
     ReviewSubmitResponse,
     StudyCardOut,
@@ -291,6 +292,13 @@ async def get_queue(user: dict = Depends(get_current_user)) -> StudyQueueOut:
     user_id = int(user["id"])
     today = today_iso()
 
+    # Best-effort: top up today's new-card pool from the user's word library.
+    try:
+        from services.study_planner import ensure_today_plan
+        await ensure_today_plan(user_id)
+    except Exception as exc:
+        logger.warning("ensure_today_plan failed for user=%s: %s", user_id, exc)
+
     plan_row = await _load_active_plan(user_id)
     plan_model = _plan_to_model(plan_row) if plan_row else None
     target_today = plan_row["words_per_day"] if plan_row else 0
@@ -415,6 +423,15 @@ async def submit_review(
         new_inc = 1 if is_new_card else 0
         review_inc = 0 if is_new_card else 1
 
+        # Detect first-of-day session-row insertion so we only count
+        # study_completed once per day per user.
+        async with db.execute(
+            "SELECT 1 FROM user_study_sessions WHERE user_id = ? AND session_date = ?",
+            (user_id, today),
+        ) as cur:
+            existing_session = await cur.fetchone()
+        first_session_today = existing_session is None
+
         await db.execute(
             """
             INSERT INTO user_study_sessions
@@ -443,12 +460,28 @@ async def submit_review(
         )
         await db.commit()
 
+    # Daily-stats hooks (best-effort).
+    if first_session_today:
+        try:
+            from services import daily_stats
+            await daily_stats.incr_stat(user_id, "study_completed")
+        except Exception as exc:
+            logger.warning("daily_stats study_completed hook failed: %s", exc)
+
+    # Fresh transition into mastered (status=3) — count once per card.
+    if prior_status != 3 and new_state.status == 3:
+        try:
+            from services import daily_stats
+            await daily_stats.incr_stat(user_id, "master_count")
+        except Exception as exc:
+            logger.warning("daily_stats master_count hook failed: %s", exc)
+
     # Trigger task auto-check (study tasks are added in a later phase).
     try:
-        from services.tasks import auto_check_and_grant
-        await auto_check_and_grant(user_id)
+        from services.tasks import auto_check_and_claim
+        await auto_check_and_claim(user_id)
     except Exception as exc:
-        logger.debug("auto_check_and_grant failed: %s", exc)
+        logger.debug("auto_check_and_claim failed: %s", exc)
 
     return ReviewSubmitResponse(
         card_id=body.card_id,
@@ -465,14 +498,162 @@ async def submit_review(
 
 @router.delete("/cards/{card_id}")
 async def delete_card(card_id: int, user: dict = Depends(get_current_user)):
+    """Soft-delete: force the card into mastered state instead of removing it.
+
+    Setting interval_days=9999 and mastered_manual=1 keeps the row in the user's
+    study set but stops it from ever showing up in the review queue. The SRS
+    guard in compute_next_state also refuses to mutate frozen mastered cards.
+    """
     user_id = int(user["id"])
     async with get_db() as db:
         cursor = await db.execute(
-            "DELETE FROM user_study_cards WHERE id = ? AND user_id = ?",
+            """
+            UPDATE user_study_cards
+               SET status = 3,
+                   interval_days = 9999,
+                   repetitions = MAX(repetitions, 99),
+                   next_due_date = date('now', '+9999 days'),
+                   last_rating = 2,
+                   last_reviewed_at = datetime('now'),
+                   mastered_manual = 1
+             WHERE id = ? AND user_id = ?
+            """,
             (card_id, user_id),
         )
         await db.commit()
-    return {"success": True, "deleted": cursor.rowcount}
+    if cursor.rowcount == 0:
+        raise HTTPException(status_code=404, detail="单词卡不存在")
+    return {"success": True, "status": "mastered_manual", "updated": cursor.rowcount}
+
+
+# ---------------------------------------------------------------------------
+# Batch card operations
+# ---------------------------------------------------------------------------
+
+@router.post("/cards/batch-master")
+async def batch_master_cards(
+    data: CardBatchOp, user: dict = Depends(get_current_user)
+):
+    """Mark multiple words as mastered. Creates study cards if they don't exist."""
+    user_id = int(user["id"])
+    if not data.word_ids:
+        return {"updated": 0, "created": 0}
+
+    placeholders = ",".join("?" for _ in data.word_ids)
+    async with get_db() as db:
+        async with db.execute(
+            f"SELECT id, word FROM user_words WHERE user_id = ? AND id IN ({placeholders})",
+            (user_id, *data.word_ids),
+        ) as cur:
+            rows = await cur.fetchall()
+
+        updated = 0
+        created = 0
+        for row in rows:
+            word = row["word"]
+            cursor = await db.execute(
+                """
+                UPDATE user_study_cards
+                   SET status = 3,
+                       interval_days = 9999,
+                       repetitions = MAX(repetitions, 99),
+                       next_due_date = date('now', '+9999 days'),
+                       last_rating = 2,
+                       last_reviewed_at = datetime('now'),
+                       mastered_manual = 1
+                 WHERE user_id = ? AND word = ?
+                """,
+                (user_id, word),
+            )
+            if cursor.rowcount == 0:
+                await db.execute(
+                    """
+                    INSERT INTO user_study_cards
+                        (user_id, plan_id, book_id, word, status, ease_factor,
+                         interval_days, repetitions, lapses, scheduled_day,
+                         next_due_date, last_reviewed_at, last_rating, mastered_manual)
+                    VALUES (?, NULL, NULL, ?, 3, 2.5, 9999, 99, 0, 0,
+                            date('now', '+9999 days'), datetime('now'), 2, 1)
+                    """,
+                    (user_id, word),
+                )
+                created += 1
+            else:
+                updated += 1
+        await db.commit()
+
+    return {"updated": updated, "created": created}
+
+
+@router.post("/cards/batch-reset")
+async def batch_reset_cards(
+    data: CardBatchOp, user: dict = Depends(get_current_user)
+):
+    """Reset mastered words back to new (unlearned) state."""
+    user_id = int(user["id"])
+    if not data.word_ids:
+        return {"updated": 0}
+
+    placeholders = ",".join("?" for _ in data.word_ids)
+    async with get_db() as db:
+        async with db.execute(
+            f"SELECT id, word FROM user_words WHERE user_id = ? AND id IN ({placeholders})",
+            (user_id, *data.word_ids),
+        ) as cur:
+            rows = await cur.fetchall()
+
+        updated = 0
+        for row in rows:
+            word = row["word"]
+            cursor = await db.execute(
+                """
+                UPDATE user_study_cards
+                   SET status = 0,
+                       interval_days = 0,
+                       repetitions = 0,
+                       lapses = 0,
+                       mastered_manual = 0,
+                       next_due_date = NULL,
+                       last_reviewed_at = NULL,
+                       last_rating = NULL
+                 WHERE user_id = ? AND word = ?
+                """,
+                (user_id, word),
+            )
+            updated += cursor.rowcount
+        await db.commit()
+
+    return {"updated": updated}
+
+
+# ---------------------------------------------------------------------------
+# Daily quota — controls how many new cards ensure_today_plan tops up
+# ---------------------------------------------------------------------------
+
+@router.get("/quota")
+async def get_quota(user: dict = Depends(get_current_user)) -> dict:
+    from services.study_planner import get_daily_quota
+    quota = await get_daily_quota(int(user["id"]))
+    return {"daily_quota": quota}
+
+
+@router.put("/quota")
+async def update_quota(
+    body: dict,
+    user: dict = Depends(get_current_user),
+) -> dict:
+    raw = body.get("daily_quota")
+    if raw is None:
+        raise HTTPException(status_code=400, detail="缺少 daily_quota 字段")
+    try:
+        quota_i = int(raw)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="daily_quota 必须为整数")
+    if quota_i < 1 or quota_i > 500:
+        raise HTTPException(status_code=400, detail="daily_quota 必须在 1-500 之间")
+    from services.study_planner import set_daily_quota
+    saved = await set_daily_quota(int(user["id"]), quota_i)
+    return {"daily_quota": saved}
 
 
 # ---------------------------------------------------------------------------

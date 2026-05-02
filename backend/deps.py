@@ -16,7 +16,7 @@ bearer_scheme = HTTPBearer(auto_error=False)
 USER_FIELDS = (
     "id, username, email, phone, avatar, school, grade, learning_level, "
     "member_until, token_version, must_change_password, has_used_trial, "
-    "has_easter_egg_used, lookup_count, generation_count, deleted_at, created_at"
+    "has_easter_egg_used, lookup_count, generation_count, points, deleted_at, created_at"
 )
 
 

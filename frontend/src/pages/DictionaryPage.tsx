@@ -1,5 +1,5 @@
-import { useState, useRef, useCallback } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useState, useRef, useCallback, useEffect } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Spin, Button, Space, Typography, Input, message, Modal } from 'antd'
 import {
   SoundOutlined,
@@ -67,6 +67,7 @@ export default function DictionaryPage() {
   const exampleAudiosRef = useRef<Map<string, HTMLAudioElement>>(new Map())
   const { user } = useAuth()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const isAnonymous = !user
 
   const isActive = isFocused || hasSearched
@@ -75,7 +76,7 @@ export default function DictionaryPage() {
     if (isAnonymous) {
       Modal.confirm({
         title: '今日免费查词次数已用完',
-        content: '注册账户可享更多额度，注册即送 7 天会员体验。',
+        content: '注册账户可享更多额度，欢迎加入。',
         okText: '立即注册',
         cancelText: '取消',
         onOk: () => navigate('/register'),
@@ -173,6 +174,13 @@ export default function DictionaryPage() {
     [doLookup, checkWordBank, playTts],
   )
 
+  useEffect(() => {
+    const q = searchParams.get('q')
+    if (q && q.trim()) {
+      runSearch(q.trim())
+    }
+  }, [searchParams, runSearch])
+
   const handleSearch = useCallback(() => {
     runSearch(query)
   }, [query, runSearch])
@@ -208,7 +216,7 @@ export default function DictionaryPage() {
     if (isAnonymous) {
       Modal.confirm({
         title: '需要登录',
-        content: '加入单词库需要先登录账户。注册即送 7 天会员体验。',
+        content: '加入单词库需要先登录账户。',
         okText: '立即注册',
         cancelText: '取消',
         onOk: () => navigate('/register'),
@@ -266,7 +274,7 @@ export default function DictionaryPage() {
     <div className="page-fade-in mx-auto max-w-3xl md:max-w-5xl">
       {isAnonymous && (
         <div className="mt-3 rounded-2xl bg-[rgba(255,149,0,0.08)] px-4 py-3 text-center text-sm text-[var(--apple-text)] md:mt-0">
-          登录可解锁更多权益（注册送 7 天会员）·{' '}
+          登录可解锁更多权益 ·{' '}
           <Link to="/login" className="font-medium text-[var(--apple-blue)]">
             登录
           </Link>{' '}

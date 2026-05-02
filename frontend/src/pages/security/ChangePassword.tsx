@@ -1,0 +1,172 @@
+import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { Button, Form, Input, message } from 'antd'
+import { api, UserSelf } from '../../lib/api'
+import { useAuth } from '../../contexts/AuthContext'
+import { CaptchaInput, SecurityPageShell, useCaptcha, useSendCode } from './_shared'
+
+interface ChangePasswordValues {
+  code: string
+  new_password: string
+  confirm_password: string
+}
+
+export default function ChangePassword() {
+  const auth = useAuth()
+  const navigate = useNavigate()
+  const user = auth.user as UserSelf
+  const [form] = Form.useForm<ChangePasswordValues>()
+  const { captcha, loading: captchaLoading, refresh } = useCaptcha()
+  const { cooldown, start } = useSendCode()
+  const [captchaCode, setCaptchaCode] = useState('')
+  const [sending, setSending] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  if (!user) return null
+
+  const handleSendCode = async () => {
+    if (!captchaCode.trim()) {
+      message.warning('请先输入图形验证码')
+      return
+    }
+    if (!captcha) {
+      message.warning('图形验证码加载中，请稍候')
+      return
+    }
+    setSending(true)
+    try {
+      await api.post('/api/auth/send-code', {
+        email: user.email,
+        purpose: 'change_password',
+        captcha_session: captcha.session_id,
+        captcha_code: captchaCode.trim(),
+      })
+      message.success('验证码已发送')
+      start(60)
+      await refresh()
+      setCaptchaCode('')
+    } catch (err: any) {
+      message.error(err?.response?.data?.detail || err?.message || '发送失败')
+      await refresh()
+      setCaptchaCode('')
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const handleSubmit = async (values: ChangePasswordValues) => {
+    if (!captcha) {
+      message.warning('图形验证码加载中，请稍候')
+      return
+    }
+    if (!captchaCode.trim()) {
+      message.warning('请先输入图形验证码')
+      return
+    }
+    setSubmitting(true)
+    try {
+      await api.post('/api/auth/change-password', {
+        email: user.email,
+        phone: user.phone || '',
+        captcha_session: captcha.session_id,
+        captcha_code: captchaCode.trim(),
+        code: values.code.trim(),
+        new_password: values.new_password,
+      })
+      message.success('密码修改成功，请重新登录')
+      await auth.logout()
+      navigate('/login', { replace: true })
+    } catch (err: any) {
+      message.error(err?.response?.data?.detail || err?.message || '修改失败')
+      await refresh()
+      setCaptchaCode('')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <SecurityPageShell title="修改密码">
+      <Form<ChangePasswordValues>
+        form={form}
+        layout="vertical"
+        onFinish={handleSubmit}
+        requiredMark={false}
+      >
+        <Form.Item label="邮箱">
+          <Input value={user.email} readOnly />
+        </Form.Item>
+        <Form.Item label="手机号">
+          <Input value={user.phone || ''} readOnly />
+        </Form.Item>
+        <Form.Item label="图形验证码" required>
+          <CaptchaInput
+            captcha={captcha}
+            loading={captchaLoading}
+            onRefresh={refresh}
+            value={captchaCode}
+            onChange={setCaptchaCode}
+          />
+        </Form.Item>
+        <Form.Item label="邮箱验证码" required>
+          <div className="flex items-center gap-2">
+            <Form.Item
+              name="code"
+              noStyle
+              rules={[
+                { required: true, message: '请输入邮箱验证码' },
+                { pattern: /^\d{6}$/, message: '请输入 6 位数字验证码' },
+              ]}
+            >
+              <Input placeholder="6 位数字验证码" maxLength={6} />
+            </Form.Item>
+            <Button
+              onClick={handleSendCode}
+              loading={sending}
+              disabled={cooldown > 0 || !captchaCode.trim()}
+              style={{ width: 120, flexShrink: 0 }}
+            >
+              {cooldown > 0 ? `${cooldown}s` : '获取验证码'}
+            </Button>
+          </div>
+        </Form.Item>
+        <Form.Item
+          label="新密码"
+          name="new_password"
+          rules={[
+            { required: true, message: '请输入新密码' },
+            { min: 6, message: '密码至少 6 位' },
+          ]}
+        >
+          <Input.Password placeholder="至少 6 位" autoComplete="new-password" />
+        </Form.Item>
+        <Form.Item
+          label="确认新密码"
+          name="confirm_password"
+          dependencies={['new_password']}
+          rules={[
+            { required: true, message: '请再次输入新密码' },
+            ({ getFieldValue }) => ({
+              validator(_, v) {
+                if (!v || getFieldValue('new_password') === v) return Promise.resolve()
+                return Promise.reject(new Error('两次输入的密码不一致'))
+              },
+            }),
+          ]}
+        >
+          <Input.Password placeholder="请再次输入新密码" autoComplete="new-password" />
+        </Form.Item>
+        <div className="flex justify-end gap-2">
+          <Button onClick={() => navigate('/profile/security')}>取消</Button>
+          <Button type="primary" htmlType="submit" loading={submitting}>
+            确认修改
+          </Button>
+        </div>
+      </Form>
+    </SecurityPageShell>
+  )
+}

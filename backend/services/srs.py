@@ -66,6 +66,12 @@ def compute_next_state(state: CardState, rating: int, now: Optional[datetime] = 
     if rating not in (0, 1, 2):
         raise ValueError(f"invalid rating: {rating}")
 
+    # Frozen mastered cards (e.g. the "delete" -> mastered_manual path) carry
+    # interval_days >= 9999. Any further review attempts are no-ops so the user
+    # cannot accidentally revive a card they removed from their study set.
+    if state.status == 3 and state.interval_days >= 9999:
+        return state
+
     now = now or datetime.now(timezone.utc)
     today = now.date().isoformat()
     new_state = CardState(
