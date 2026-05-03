@@ -74,7 +74,7 @@ export function CaptchaInput({ captcha, loading, onRefresh, value, onChange }: C
         onChange={(e) => onChange(e.target.value)}
       />
       <div
-        className="flex h-11 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-xl bg-[#F5F5F7]"
+        className="flex h-11 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-xl bg-[var(--apple-light-gray)]"
         style={{ width: 120 }}
         onClick={onRefresh}
         title="点击刷新"

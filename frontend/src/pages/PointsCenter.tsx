@@ -280,7 +280,7 @@ export default function PointsCenter() {
               />
             ))
           ) : (
-            <div className="rounded-2xl bg-[#F9F9FB] py-6 text-center text-sm text-[var(--apple-text-secondary)]">
+            <div className="rounded-2xl bg-[var(--apple-light-gray)] py-6 text-center text-sm text-[var(--apple-text-secondary)]">
               暂无每日任务
             </div>
           )}
@@ -310,7 +310,7 @@ export default function PointsCenter() {
               />
             ))
           ) : (
-            <div className="rounded-2xl bg-[#F9F9FB] py-6 text-center text-sm text-[var(--apple-text-secondary)]">
+            <div className="rounded-2xl bg-[var(--apple-light-gray)] py-6 text-center text-sm text-[var(--apple-text-secondary)]">
               暂无每周任务
             </div>
           )}
@@ -340,7 +340,7 @@ export default function PointsCenter() {
               />
             ))
           ) : (
-            <div className="rounded-2xl bg-[#F9F9FB] py-6 text-center text-sm text-[var(--apple-text-secondary)]">
+            <div className="rounded-2xl bg-[var(--apple-light-gray)] py-6 text-center text-sm text-[var(--apple-text-secondary)]">
               暂无新手任务
             </div>
           )}
@@ -360,7 +360,7 @@ function TaskRow({ task, onClaim, loading }: TaskRowProps) {
   const percent = Math.min(100, Math.round((task.progress / Math.max(1, task.target)) * 100))
   const canClaim = task.progress >= task.target && !task.claimed
   return (
-    <div className="rounded-2xl bg-[#F9F9FB] p-4">
+    <div className="rounded-2xl bg-[var(--apple-light-gray)] p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">

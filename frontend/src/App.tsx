@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Routes, Route, Link, useLocation, useNavigate, Navigate, Outlet } from 'react-router-dom'
 import { ConfigProvider, Dropdown, Tag, Avatar } from 'antd'
 import type { MenuProps } from 'antd'
@@ -10,9 +11,10 @@ import {
   ReadOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons'
-import { antdTheme } from './theme'
+import { buildAntdTheme } from './theme'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
 import { AdminAuthProvider } from './contexts/AdminAuthContext'
+import { ThemeProvider, useTheme } from './contexts/ThemeContext'
 import { RequireAuth } from './components/RequireAuth'
 import { RequireAdmin } from './components/RequireAdmin'
 import { useIsMobile } from './hooks/useIsMobile'
@@ -259,58 +261,65 @@ function MainLayout() {
   )
 }
 
+function ThemedConfigProvider({ children }: { children: ReactNode }) {
+  const { resolved } = useTheme()
+  return <ConfigProvider theme={buildAntdTheme(resolved)}>{children}</ConfigProvider>
+}
+
 function App() {
   return (
-    <ConfigProvider theme={antdTheme}>
-      <AuthProvider>
+    <AuthProvider>
+      <ThemeProvider>
         <AdminAuthProvider>
-          <Routes>
-            <Route path="/login" element={<Login />} />
-            <Route path="/register" element={<Register />} />
-            <Route path="/forgot-password" element={<ForgotPassword />} />
+          <ThemedConfigProvider>
+            <Routes>
+              <Route path="/login" element={<Login />} />
+              <Route path="/register" element={<Register />} />
+              <Route path="/forgot-password" element={<ForgotPassword />} />
 
-            <Route element={<MainLayout />}>
-              <Route path="/dictionary" element={<DictionaryPage />} />
-            </Route>
+              <Route element={<MainLayout />}>
+                <Route path="/dictionary" element={<DictionaryPage />} />
+              </Route>
 
-            <Route element={<RequireAuth><MainLayout /></RequireAuth>}>
-              <Route path="/" element={<Navigate to="/study" replace />} />
-              <Route path="/study" element={<StudyPage />} />
-              <Route path="/study/session" element={<StudySession />} />
-              <Route path="/words" element={<Home />} />
-              <Route path="/history" element={<History />} />
-              <Route path="/article/:id" element={<ArticleView />} />
-              <Route path="/profile" element={<Profile />} />
-              <Route path="/membership" element={<Membership />} />
-              <Route path="/points" element={<PointsCenter />} />
-              <Route path="/points/exchange" element={<PointsExchange />} />
-              <Route path="/points/history" element={<PointsHistory />} />
-              <Route path="/profile/security" element={<SecuritySettings />} />
-              <Route path="/profile/security/change-password" element={<ChangePassword />} />
-              <Route path="/profile/security/recover-password" element={<RecoverPassword />} />
-              <Route path="/profile/security/terms" element={<LegalTerms />} />
-              <Route path="/profile/security/privacy" element={<LegalPrivacy />} />
-              <Route path="/profile/security/delete-account" element={<DeleteAccount />} />
-            </Route>
+              <Route element={<RequireAuth><MainLayout /></RequireAuth>}>
+                <Route path="/" element={<Navigate to="/study" replace />} />
+                <Route path="/study" element={<StudyPage />} />
+                <Route path="/study/session" element={<StudySession />} />
+                <Route path="/words" element={<Home />} />
+                <Route path="/history" element={<History />} />
+                <Route path="/article/:id" element={<ArticleView />} />
+                <Route path="/profile" element={<Profile />} />
+                <Route path="/membership" element={<Membership />} />
+                <Route path="/points" element={<PointsCenter />} />
+                <Route path="/points/exchange" element={<PointsExchange />} />
+                <Route path="/points/history" element={<PointsHistory />} />
+                <Route path="/profile/security" element={<SecuritySettings />} />
+                <Route path="/profile/security/change-password" element={<ChangePassword />} />
+                <Route path="/profile/security/recover-password" element={<RecoverPassword />} />
+                <Route path="/profile/security/terms" element={<LegalTerms />} />
+                <Route path="/profile/security/privacy" element={<LegalPrivacy />} />
+                <Route path="/profile/security/delete-account" element={<DeleteAccount />} />
+              </Route>
 
-            <Route path="/admin/login" element={<AdminLogin />} />
-            <Route path="/admin" element={<RequireAdmin><AdminLayout /></RequireAdmin>}>
-              <Route index element={<AdminDashboard />} />
-              <Route path="llm" element={<LLMConfig />} />
-              <Route path="email" element={<EmailConfig />} />
-              <Route path="marketing" element={<AdminMarketing />} />
-              <Route path="captcha" element={<CaptchaConfig />} />
-              <Route path="word-books" element={<AdminWordBooks />} />
-              <Route path="cache" element={<AdminCachePreload />} />
-              <Route path="codes" element={<Codes />} />
-              <Route path="users" element={<Users />} />
-            </Route>
+              <Route path="/admin/login" element={<AdminLogin />} />
+              <Route path="/admin" element={<RequireAdmin><AdminLayout /></RequireAdmin>}>
+                <Route index element={<AdminDashboard />} />
+                <Route path="llm" element={<LLMConfig />} />
+                <Route path="email" element={<EmailConfig />} />
+                <Route path="marketing" element={<AdminMarketing />} />
+                <Route path="captcha" element={<CaptchaConfig />} />
+                <Route path="word-books" element={<AdminWordBooks />} />
+                <Route path="cache" element={<AdminCachePreload />} />
+                <Route path="codes" element={<Codes />} />
+                <Route path="users" element={<Users />} />
+              </Route>
 
-            <Route path="*" element={<Navigate to="/study" replace />} />
-          </Routes>
+              <Route path="*" element={<Navigate to="/study" replace />} />
+            </Routes>
+          </ThemedConfigProvider>
         </AdminAuthProvider>
-      </AuthProvider>
-    </ConfigProvider>
+      </ThemeProvider>
+    </AuthProvider>
   )
 }
 

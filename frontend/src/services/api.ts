@@ -95,6 +95,17 @@ export const cacheApi = {
   clear: () => api.delete('/cache'),
 }
 
+export const cacheJobsApi = {
+  start: (body: {
+    scope: 'admin-batch' | 'wordbook'
+    words?: string[]
+    book_id?: number
+  }) => api.post('/admin/cache-jobs/start', body),
+  stop: () => api.post('/admin/cache-jobs/stop'),
+  current: () => api.get('/admin/cache-jobs/current'),
+  streamUrl: '/api/admin/cache-jobs/stream',
+}
+
 export const referralApi = {
   getInfo: () => api.get('/referral/info'),
 }

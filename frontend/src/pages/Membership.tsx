@@ -382,7 +382,7 @@ export default function Membership() {
             </div>
           </div>
 
-          <div className="mt-4 flex items-center justify-between rounded-2xl bg-[#F9F9FB] px-4 py-3 text-sm">
+          <div className="mt-4 flex items-center justify-between rounded-2xl bg-[var(--apple-light-gray)] px-4 py-3 text-sm">
             <span className="text-[var(--apple-text-secondary)]">已邀请人数</span>
             <span className="font-semibold text-[var(--apple-text)]">
               {referral.referral_count} 人 · 累计获得{' '}
@@ -511,7 +511,7 @@ function PlanCard({ title, price, unit, badge, highlight }: PlanCardProps) {
       className="relative flex flex-col rounded-2xl border p-5 transition-all"
       style={{
         borderColor: highlight ? 'var(--apple-blue)' : 'var(--apple-border)',
-        background: highlight ? 'rgba(0,122,255,0.04)' : '#FFFFFF',
+        background: highlight ? 'rgba(0,122,255,0.04)' : 'var(--apple-card-bg)',
       }}
     >
       {badge && (

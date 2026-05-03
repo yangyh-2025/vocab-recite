@@ -134,7 +134,7 @@ export default function StudyPage() {
 
     return (
       <div className="page-fade-in mx-auto max-w-3xl space-y-4">
-        <div className="rounded-2xl bg-white p-5 shadow-[var(--apple-shadow-md)] md:p-6">
+        <div className="rounded-2xl bg-[var(--apple-card-bg)] p-5 shadow-[var(--apple-shadow-md)] md:p-6">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <div className="text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]">
@@ -158,7 +158,7 @@ export default function StudyPage() {
             <Progress
               percent={percent}
               strokeColor="var(--apple-blue)"
-              trailColor="#E5E5EA"
+              trailColor="var(--apple-border)"
             />
             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-[var(--apple-text-secondary)]">
               <span>今日已完成：{done} / {target}</span>
@@ -205,7 +205,7 @@ export default function StudyPage() {
   // No plan yet — show book picker
   return (
     <div className="page-fade-in mx-auto max-w-3xl space-y-4">
-      <div className="rounded-2xl bg-white p-5 shadow-[var(--apple-shadow-md)] md:p-6">
+      <div className="rounded-2xl bg-[var(--apple-card-bg)] p-5 shadow-[var(--apple-shadow-md)] md:p-6">
         <h2 className="text-[22px] font-semibold tracking-tight text-[var(--apple-text)] md:text-[26px]">
           选择一本词书开始背单词
         </h2>
@@ -214,7 +214,7 @@ export default function StudyPage() {
         </p>
 
         {books.length === 0 ? (
-          <div className="mt-6 rounded-xl bg-[#F9F9FB] py-12 text-center text-sm text-[var(--apple-text-secondary)]">
+          <div className="mt-6 rounded-xl bg-[var(--apple-light-gray)] py-12 text-center text-sm text-[var(--apple-text-secondary)]">
             暂无可用词书，请联系管理员
           </div>
         ) : (
@@ -243,9 +243,9 @@ function BookCard({ book, onPick }: { book: WordBook; onPick: () => void }) {
     <button
       type="button"
       onClick={onPick}
-      className="flex items-center gap-3 rounded-2xl border border-transparent bg-[#F9F9FB] px-4 py-3 text-left transition-colors hover:border-[rgba(0,122,255,0.25)] hover:bg-[rgba(0,122,255,0.05)]"
+      className="flex items-center gap-3 rounded-2xl border border-transparent bg-[var(--apple-light-gray)] px-4 py-3 text-left transition-colors hover:border-[rgba(0,122,255,0.25)] hover:bg-[rgba(0,122,255,0.05)]"
     >
-      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-white text-2xl shadow-sm">
+      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[var(--apple-card-bg)] text-2xl shadow-sm">
         {book.cover_emoji || '📘'}
       </span>
       <div className="min-w-0 flex-1">

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   Button,
   Card,
@@ -15,8 +15,10 @@ import {
   Switch,
   Table,
   Tag,
+  Tooltip,
   Typography,
   Upload,
+  Alert,
 } from 'antd'
 import type { UploadFile } from 'antd/es/upload/interface'
 import {
@@ -31,6 +33,7 @@ import {
 } from '@ant-design/icons'
 import { adminWordBookApi } from '../../services/api'
 import type { WordBook, WordBookEntry } from '../../types'
+import { useCacheJob } from '../../hooks/useCacheJob'
 
 const { Title, Text } = Typography
 const { TextArea } = Input
@@ -40,13 +43,6 @@ interface BookFormValues {
   description?: string
   cover_emoji?: string
   sort_order?: number
-}
-
-interface PreheatProgress {
-  total: number
-  skipped: number
-  cached: number
-  failed: number
 }
 
 export default function AdminWordBooks() {
@@ -61,17 +57,11 @@ export default function AdminWordBooks() {
   const [addingWords, setAddingWords] = useState(false)
   const [importing, setImporting] = useState(false)
   const [preheatBook, setPreheatBook] = useState<WordBook | null>(null)
-  const [preheatLoading, setPreheatLoading] = useState(false)
-  const [preheatProgress, setPreheatProgress] = useState<PreheatProgress>({
-    total: 0,
-    skipped: 0,
-    cached: 0,
-    failed: 0,
-  })
-  const [preheatFailed, setPreheatFailed] = useState<string[]>([])
-  const preheatAbortRef = useRef<AbortController | null>(null)
   const [createForm] = Form.useForm<BookFormValues>()
   const [editForm] = Form.useForm<BookFormValues>()
+
+  const preheatScope = preheatBook ? `wordbook-${preheatBook.id}` : undefined
+  const cacheJob = useCacheJob(preheatScope)
 
   const fetchBooks = useCallback(async () => {
     setLoading(true)
@@ -244,96 +234,55 @@ export default function AdminWordBooks() {
     }
   }
 
-  const startPreheat = async (book: WordBook) => {
-    setPreheatBook(book)
-    setPreheatProgress({ total: book.word_count || 0, skipped: 0, cached: 0, failed: 0 })
-    setPreheatFailed([])
-    setPreheatLoading(true)
-
-    const controller = new AbortController()
-    preheatAbortRef.current = controller
-
-    const token = localStorage.getItem('admin_token')
-    try {
-      const response = await fetch(adminWordBookApi.preheatUrl(book.id), {
-        method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        signal: controller.signal,
+  const startPreheat = useCallback(
+    async (book: WordBook) => {
+      const result = await cacheJob.start({
+        scope: 'wordbook',
+        book_id: book.id,
       })
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`)
-      }
-      const reader = response.body?.getReader()
-      if (!reader) throw new Error('无法读取响应流')
-      const decoder = new TextDecoder()
-      let buffer = ''
-
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split('\n')
-        buffer = lines.pop() || ''
-        for (const line of lines) {
-          const trimmed = line.trim()
-          if (!trimmed.startsWith('data: ')) continue
-          const data = trimmed.slice(6)
-          if (!data) continue
-          try {
-            const event = JSON.parse(data)
-            if (event.done) {
-              const summary: PreheatProgress = event.summary
-              message.success(
-                `预热完成：共 ${summary.total} 个，跳过 ${summary.skipped}，新缓存 ${summary.cached}，失败 ${summary.failed}`,
-              )
-            } else {
-              setPreheatProgress((prev) => {
-                const next = { ...prev }
-                if (event.status === 'skipped') next.skipped += 1
-                else if (event.status === 'cached') next.cached += 1
-                else if (event.status === 'error') next.failed += 1
-                return next
-              })
-              if (event.status === 'error' && event.phrase) {
-                setPreheatFailed((prev) => [...prev, event.phrase])
-              }
-            }
-          } catch {
-            // ignore parse error
-          }
+      if (!result.ok) {
+        if (result.conflict) {
+          const c = result.conflict
+          Modal.warning({
+            title: '已有预热任务在运行',
+            content: `当前已有任务在跑：${c.scope_label} (${
+              (c.skipped || 0) + (c.cached || 0) + (c.failed || 0)
+            }/${c.total})。是否先停止再开始？`,
+            okText: '先停止再开始',
+            okCancel: true,
+            onOk: async () => {
+              await cacheJob.stop()
+              setTimeout(() => {
+                void cacheJob.start({ scope: 'wordbook', book_id: book.id })
+              }, 500)
+            },
+          })
+        } else if (result.error) {
+          message.error(`预热失败：${result.error}`)
         }
       }
-    } catch (e) {
-      if (e instanceof Error && e.name === 'AbortError') {
-        message.info('已停止预热')
-      } else {
-        message.error(`预热失败：${e instanceof Error ? e.message : String(e)}`)
-      }
-    } finally {
-      setPreheatLoading(false)
-      preheatAbortRef.current = null
-    }
-  }
+    },
+    [cacheJob],
+  )
 
-  const stopPreheat = () => {
-    preheatAbortRef.current?.abort()
-    preheatAbortRef.current = null
+  const openPreheat = (book: WordBook) => {
+    setPreheatBook(book)
   }
 
   const closePreheat = () => {
-    if (preheatLoading) {
-      stopPreheat()
-    }
     setPreheatBook(null)
-    setPreheatFailed([])
-    setPreheatProgress({ total: 0, skipped: 0, cached: 0, failed: 0 })
   }
 
-  const preheatPercent = useMemo(() => {
-    const { total, skipped, cached, failed } = preheatProgress
-    if (!total) return 0
-    return Math.round(((skipped + cached + failed) / total) * 100)
-  }, [preheatProgress])
+  const stopPreheat = async () => {
+    await cacheJob.stop()
+  }
+
+  const { progress, isRunning, job, failedWords, otherScopeJob } = cacheJob
+
+  const preheatPercent =
+    progress.total > 0
+      ? Math.round((progress.processed / progress.total) * 100)
+      : 0
 
   const columns = [
     {
@@ -397,7 +346,7 @@ export default function AdminWordBooks() {
             type="text"
             size="small"
             icon={<CloudDownloadOutlined />}
-            onClick={() => startPreheat(record)}
+            onClick={() => openPreheat(record)}
           >
             预热缓存
           </Button>
@@ -418,6 +367,8 @@ export default function AdminWordBooks() {
       ),
     },
   ]
+
+  const stopDisabled = !isRunning && job?.status !== 'stopping'
 
   return (
     <div>
@@ -586,13 +537,29 @@ export default function AdminWordBooks() {
 
       {/* Preheat modal */}
       <Modal
-        title={preheatBook ? `预热「${preheatBook.name}」缓存` : '预热缓存'}
+        title={
+          preheatBook ? (
+            <Space>
+              <span>预热「{preheatBook.name}」缓存</span>
+              <Tooltip title="关闭窗口不会停止预热，可重新打开继续查看">
+                <Tag color="blue">后台运行</Tag>
+              </Tooltip>
+            </Space>
+          ) : (
+            '预热缓存'
+          )
+        }
         open={!!preheatBook}
         onCancel={closePreheat}
         footer={
           <Space>
-            {preheatLoading ? (
-              <Button danger icon={<StopOutlined />} onClick={stopPreheat}>
+            {isRunning ? (
+              <Button
+                danger
+                icon={<StopOutlined />}
+                onClick={stopPreheat}
+                disabled={stopDisabled}
+              >
                 停止预热
               </Button>
             ) : (
@@ -600,8 +567,9 @@ export default function AdminWordBooks() {
                 type="primary"
                 icon={<PlayCircleOutlined />}
                 onClick={() => preheatBook && startPreheat(preheatBook)}
+                disabled={!!otherScopeJob}
               >
-                重新预热
+                {job && job.scope === preheatScope ? '重新预热' : '开始预热'}
               </Button>
             )}
             <Button onClick={closePreheat}>关闭</Button>
@@ -611,30 +579,72 @@ export default function AdminWordBooks() {
       >
         {preheatBook && (
           <>
+            {otherScopeJob && (
+              <Alert
+                type="warning"
+                showIcon
+                style={{ marginBottom: 12, borderRadius: 8 }}
+                message={`当前正在预热 ${otherScopeJob.scope_label} (${
+                  (otherScopeJob.skipped || 0) +
+                  (otherScopeJob.cached || 0) +
+                  (otherScopeJob.failed || 0)
+                }/${otherScopeJob.total})`}
+                action={
+                  <Space>
+                    <Button size="small" danger onClick={() => cacheJob.stop()}>
+                      先停止
+                    </Button>
+                    <Button size="small" onClick={closePreheat}>
+                      关闭
+                    </Button>
+                  </Space>
+                }
+              />
+            )}
             <Progress
               percent={preheatPercent}
-              status={preheatLoading ? 'active' : undefined}
+              status={isRunning ? 'active' : undefined}
               strokeColor="var(--apple-blue)"
               trailColor="#E5E5EA"
             />
             <div className="mt-2 text-sm text-[var(--apple-text-secondary)]">
-              共 {preheatProgress.total} 个 · 跳过 {preheatProgress.skipped} · 新缓存{' '}
-              {preheatProgress.cached} · 失败 {preheatProgress.failed}
+              共 {progress.total} 个 · 跳过 {progress.skipped} · 新缓存{' '}
+              {progress.cached} · 失败 {progress.failed}
             </div>
-            {preheatFailed.length > 0 && (
+            {job &&
+              !isRunning &&
+              job.scope === preheatScope &&
+              job.finished_at && (
+                <div className="mt-2 text-xs text-[var(--apple-text-secondary)]">
+                  完成时间：{new Date(job.finished_at * 1000).toLocaleString()}
+                </div>
+              )}
+            {failedWords.length > 0 && (
               <div className="mt-3">
                 <Text type="danger" className="mb-1 block text-sm">
-                  失败词条 ({preheatFailed.length})
+                  失败词条 ({failedWords.length})
                 </Text>
                 <List
                   size="small"
                   bordered
-                  dataSource={preheatFailed.slice(-50)}
+                  dataSource={failedWords.slice(-50)}
                   style={{ maxHeight: 200, overflow: 'auto' }}
-                  renderItem={(item) => <List.Item className="text-sm">{item}</List.Item>}
+                  renderItem={(item) => (
+                    <List.Item className="text-sm">
+                      <span>{item.phrase}</span>
+                      {item.message && (
+                        <span className="text-xs text-[var(--apple-text-secondary)]">
+                          {item.message}
+                        </span>
+                      )}
+                    </List.Item>
+                  )}
                 />
               </div>
             )}
+            <div className="mt-3 text-xs text-[var(--apple-text-secondary)]">
+              提示：关闭窗口不会停止预热，可重新打开继续查看进度。
+            </div>
           </>
         )}
       </Modal>

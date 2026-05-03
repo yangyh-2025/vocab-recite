@@ -464,7 +464,7 @@ export default function Home() {
 
       {/* Batch actions bar */}
       {selectedIds.size > 0 && (
-        <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-white p-3 shadow-[var(--apple-shadow-md)]">
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-[var(--apple-card-bg)] p-3 shadow-[var(--apple-shadow-md)]">
           <span className="text-sm font-medium">
             已选 {selectedIds.size} 个
             <span className="ml-1 text-xs text-[var(--apple-text-secondary)]">
@@ -499,11 +499,11 @@ export default function Home() {
 
       {/* List */}
       {loading ? (
-        <div className="rounded-2xl bg-white py-16 text-center shadow-[var(--apple-shadow-md)]">
+        <div className="rounded-2xl bg-[var(--apple-card-bg)] py-16 text-center shadow-[var(--apple-shadow-md)]">
           <Spin />
         </div>
       ) : filtered.length === 0 ? (
-        <div className="rounded-2xl bg-white py-16 text-center text-[var(--apple-text-secondary)] shadow-[var(--apple-shadow-md)]">
+        <div className="rounded-2xl bg-[var(--apple-card-bg)] py-16 text-center text-[var(--apple-text-secondary)] shadow-[var(--apple-shadow-md)]">
           <div className="mb-2 text-4xl">📚</div>
           <p className="text-sm">{emptyHint}</p>
         </div>

@@ -15,6 +15,7 @@ from routers import (
     articles,
     auth,
     cache,
+    cache_jobs as cache_jobs_router,
     lookup,
     membership,
     points as points_router,
@@ -24,6 +25,7 @@ from routers import (
     study,
     words,
 )
+from services.cache_jobs import CacheJobRegistry
 
 os.makedirs("data", exist_ok=True)
 
@@ -50,6 +52,7 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    app.state.cache_jobs = CacheJobRegistry()
     yield
 
 
@@ -96,6 +99,7 @@ app.include_router(referral.router)
 app.include_router(study.router)
 app.include_router(admin.router)
 app.include_router(admin_wordbooks.router)
+app.include_router(cache_jobs_router.router)
 
 
 if __name__ == "__main__":

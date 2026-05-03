@@ -337,7 +337,7 @@ export default function DictionaryPage() {
             /* Result State */
             <div className="space-y-5">
               {/* Word Header */}
-              <div className="flex items-start justify-between gap-4 rounded-2xl bg-white p-5 shadow-[var(--apple-shadow-md)] md:p-6">
+              <div className="flex items-start justify-between gap-4 rounded-2xl bg-[var(--apple-card-bg)] p-5 shadow-[var(--apple-shadow-md)] md:p-6">
                 <div className="min-w-0 flex-1">
                   <h1 className="text-[28px] font-semibold leading-tight tracking-tight text-[var(--apple-text)] md:text-[36px]">
                     {word}
@@ -399,7 +399,7 @@ export default function DictionaryPage() {
                   {/* Definitions */}
                   {lookupResult.definitions &&
                     lookupResult.definitions.length > 0 && (
-                      <div className="rounded-2xl bg-white p-5 shadow-[var(--apple-shadow-md)]">
+                      <div className="rounded-2xl bg-[var(--apple-card-bg)] p-5 shadow-[var(--apple-shadow-md)]">
                         <Text
                           strong
                           className="mb-3 block text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]"
@@ -423,7 +423,7 @@ export default function DictionaryPage() {
 
                   {/* Inflections */}
                   {showInflections && (
-                    <div className="rounded-2xl bg-white p-5 shadow-[var(--apple-shadow-md)]">
+                    <div className="rounded-2xl bg-[var(--apple-card-bg)] p-5 shadow-[var(--apple-shadow-md)]">
                       <Text
                         strong
                         className="mb-3 block text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]"
@@ -456,7 +456,7 @@ export default function DictionaryPage() {
                   {/* Collocations */}
                   {lookupResult.collocations &&
                     lookupResult.collocations.length > 0 && (
-                      <div className="rounded-2xl bg-white p-5 shadow-[var(--apple-shadow-md)]">
+                      <div className="rounded-2xl bg-[var(--apple-card-bg)] p-5 shadow-[var(--apple-shadow-md)]">
                         <Text
                           strong
                           className="mb-3 block text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]"
@@ -487,7 +487,7 @@ export default function DictionaryPage() {
 
                   {/* Roots */}
                   {lookupResult.roots && lookupResult.roots.length > 0 && (
-                    <div className="rounded-2xl bg-white p-5 shadow-[var(--apple-shadow-md)]">
+                    <div className="rounded-2xl bg-[var(--apple-card-bg)] p-5 shadow-[var(--apple-shadow-md)]">
                       <Text
                         strong
                         className="mb-3 block text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]"
@@ -521,7 +521,7 @@ export default function DictionaryPage() {
                   {/* Synonyms & Antonyms */}
                   {((lookupResult.synonyms && lookupResult.synonyms.length > 0) ||
                     (lookupResult.antonyms && lookupResult.antonyms.length > 0)) && (
-                    <div className="rounded-2xl bg-white p-5 shadow-[var(--apple-shadow-md)]">
+                    <div className="rounded-2xl bg-[var(--apple-card-bg)] p-5 shadow-[var(--apple-shadow-md)]">
                       <Text
                         strong
                         className="mb-3 block text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]"
@@ -567,7 +567,7 @@ export default function DictionaryPage() {
 
                   {/* Cognates */}
                   {lookupResult.cognates && lookupResult.cognates.length > 0 && (
-                    <div className="rounded-2xl bg-white p-5 shadow-[var(--apple-shadow-md)]">
+                    <div className="rounded-2xl bg-[var(--apple-card-bg)] p-5 shadow-[var(--apple-shadow-md)]">
                       <Text
                         strong
                         className="mb-3 block text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]"
@@ -590,7 +590,7 @@ export default function DictionaryPage() {
                   {/* Examples */}
                   {lookupResult.examples &&
                     lookupResult.examples.length > 0 && (
-                      <div className="rounded-2xl bg-white p-5 shadow-[var(--apple-shadow-md)]">
+                      <div className="rounded-2xl bg-[var(--apple-card-bg)] p-5 shadow-[var(--apple-shadow-md)]">
                         <Text
                           strong
                           className="mb-3 block text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]"

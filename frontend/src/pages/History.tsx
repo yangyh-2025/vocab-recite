@@ -76,7 +76,7 @@ export default function History() {
       dataIndex: 'theme',
       key: 'theme',
       render: (v: string) => (
-        <span className="rounded-full bg-[#F2F2F7] px-2.5 py-0.5 text-xs font-medium text-[var(--apple-text-secondary)]">
+        <span className="rounded-full bg-[var(--apple-light-gray)] px-2.5 py-0.5 text-xs font-medium text-[var(--apple-text-secondary)]">
           {v}
         </span>
       ),
@@ -86,7 +86,7 @@ export default function History() {
       dataIndex: 'word_level',
       key: 'word_level',
       render: (v: string) => (
-        <span className="rounded-full bg-[#F2F2F7] px-2.5 py-0.5 text-xs font-medium text-[var(--apple-text-secondary)]">
+        <span className="rounded-full bg-[var(--apple-light-gray)] px-2.5 py-0.5 text-xs font-medium text-[var(--apple-text-secondary)]">
           {v}
         </span>
       ),

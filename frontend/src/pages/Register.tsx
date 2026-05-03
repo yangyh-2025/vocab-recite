@@ -220,7 +220,7 @@ export default function Register() {
                   <Input placeholder="图形验证码" maxLength={6} />
                 </Form.Item>
                 <div
-                  className="flex h-11 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-xl bg-[#F5F5F7]"
+                  className="flex h-11 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-xl bg-[var(--apple-light-gray)]"
                   style={{ width: 120 }}
                   onClick={loadCaptcha}
                   title="点击刷新"

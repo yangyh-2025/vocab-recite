@@ -209,6 +209,7 @@ class ProfileUpdate(BaseModel):
     grade: Optional[str] = Field(default=None, max_length=32)
     learning_level: Optional[str] = Field(default=None, max_length=32)
     target_level: Optional[str] = Field(default=None, max_length=32)
+    theme_preference: Optional[Literal["light", "dark", "system"]] = None
 
 
 class UserSelf(BaseModel):
@@ -221,6 +222,7 @@ class UserSelf(BaseModel):
     grade: Optional[str] = None
     learning_level: Optional[str] = None
     target_level: Optional[str] = None
+    theme_preference: str = "system"
     member_until: Optional[str] = None
     is_member: bool = False
     member_days_left: int = 0

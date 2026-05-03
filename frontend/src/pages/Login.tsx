@@ -127,7 +127,7 @@ export default function Login() {
                 <div className="flex items-center gap-2">
                   <Input placeholder="请输入图形验证码" maxLength={6} />
                   <div
-                    className="flex h-11 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-xl bg-[#F5F5F7]"
+                    className="flex h-11 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-xl bg-[var(--apple-light-gray)]"
                     style={{ width: 110 }}
                     onClick={loadCaptcha}
                     title="点击刷新"

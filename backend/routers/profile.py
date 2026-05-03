@@ -53,6 +53,7 @@ def _user_to_self(row: dict, status: Optional[dict] = None) -> UserSelf:
         grade=row.get("grade"),
         learning_level=row.get("learning_level"),
         target_level=row.get("target_level"),
+        theme_preference=row.get("theme_preference") or "system",
         member_until=member_until,
         is_member=is_member,
         member_days_left=days_left,
@@ -145,6 +146,10 @@ async def update_me(
         if len(target) > 32:
             raise HTTPException(status_code=400, detail="学习目标字段过长")
         updates.append(("target_level", target or None))
+
+    if body.theme_preference is not None:
+        # Pydantic Literal already restricts to {'light','dark','system'}.
+        updates.append(("theme_preference", body.theme_preference))
 
     if updates:
         set_clause = ", ".join(f"{col} = ?" for col, _ in updates)

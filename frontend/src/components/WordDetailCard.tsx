@@ -89,7 +89,7 @@ export default function WordDetailCard({
   return (
     <div className="space-y-4">
       {!hideHeader && (
-        <div className="flex items-start justify-between gap-4 rounded-2xl bg-white p-5 shadow-[var(--apple-shadow-md)]">
+        <div className="flex items-start justify-between gap-4 rounded-2xl bg-[var(--apple-card-bg)] p-5 shadow-[var(--apple-shadow-md)]">
           <div className="min-w-0 flex-1">
             <h2 className="text-[26px] font-semibold leading-tight tracking-tight text-[var(--apple-text)]">
               {word}
@@ -123,7 +123,7 @@ export default function WordDetailCard({
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <div className="space-y-4">
           {result.definitions && result.definitions.length > 0 && (
-            <div className="rounded-2xl bg-white p-4 shadow-[var(--apple-shadow-md)]">
+            <div className="rounded-2xl bg-[var(--apple-card-bg)] p-4 shadow-[var(--apple-shadow-md)]">
               <Text
                 strong
                 className="mb-2.5 block text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]"
@@ -144,7 +144,7 @@ export default function WordDetailCard({
           )}
 
           {showInflections && (
-            <div className="rounded-2xl bg-white p-4 shadow-[var(--apple-shadow-md)]">
+            <div className="rounded-2xl bg-[var(--apple-card-bg)] p-4 shadow-[var(--apple-shadow-md)]">
               <Text
                 strong
                 className="mb-2.5 block text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]"
@@ -175,7 +175,7 @@ export default function WordDetailCard({
           )}
 
           {result.collocations && result.collocations.length > 0 && (
-            <div className="rounded-2xl bg-white p-4 shadow-[var(--apple-shadow-md)]">
+            <div className="rounded-2xl bg-[var(--apple-card-bg)] p-4 shadow-[var(--apple-shadow-md)]">
               <Text
                 strong
                 className="mb-2.5 block text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]"
@@ -201,7 +201,7 @@ export default function WordDetailCard({
           )}
 
           {result.roots && result.roots.length > 0 && (
-            <div className="rounded-2xl bg-white p-4 shadow-[var(--apple-shadow-md)]">
+            <div className="rounded-2xl bg-[var(--apple-card-bg)] p-4 shadow-[var(--apple-shadow-md)]">
               <Text
                 strong
                 className="mb-2.5 block text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]"
@@ -233,7 +233,7 @@ export default function WordDetailCard({
         <div className="space-y-4">
           {((result.synonyms && result.synonyms.length > 0) ||
             (result.antonyms && result.antonyms.length > 0)) && (
-            <div className="rounded-2xl bg-white p-4 shadow-[var(--apple-shadow-md)]">
+            <div className="rounded-2xl bg-[var(--apple-card-bg)] p-4 shadow-[var(--apple-shadow-md)]">
               <Text
                 strong
                 className="mb-2.5 block text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]"
@@ -264,7 +264,7 @@ export default function WordDetailCard({
           )}
 
           {result.cognates && result.cognates.length > 0 && (
-            <div className="rounded-2xl bg-white p-4 shadow-[var(--apple-shadow-md)]">
+            <div className="rounded-2xl bg-[var(--apple-card-bg)] p-4 shadow-[var(--apple-shadow-md)]">
               <Text
                 strong
                 className="mb-2.5 block text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]"
@@ -280,7 +280,7 @@ export default function WordDetailCard({
           )}
 
           {result.examples && result.examples.length > 0 && (
-            <div className="rounded-2xl bg-white p-4 shadow-[var(--apple-shadow-md)]">
+            <div className="rounded-2xl bg-[var(--apple-card-bg)] p-4 shadow-[var(--apple-shadow-md)]">
               <Text
                 strong
                 className="mb-2.5 block text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]"

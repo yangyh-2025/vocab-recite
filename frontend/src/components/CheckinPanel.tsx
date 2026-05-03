@@ -53,7 +53,7 @@ export default function CheckinPanel({
 
   return (
     <div
-      className="rounded-2xl bg-white p-4 sm:p-5"
+      className="rounded-2xl bg-[var(--apple-card-bg)] p-4 sm:p-5"
       style={{ boxShadow: 'var(--apple-shadow-md)' }}
     >
       <div className="mb-3 flex items-center gap-2 text-base font-semibold">
@@ -122,7 +122,7 @@ export default function CheckinPanel({
             disabled={checkedInToday || checkinLoading}
             className={`flex w-full h-14 items-center justify-center rounded-2xl text-base font-semibold transition ${
               checkedInToday
-                ? 'bg-[#E5E5EA] text-[var(--apple-text-tertiary)] cursor-not-allowed'
+                ? 'bg-[var(--apple-border)] text-[var(--apple-text-tertiary)] cursor-not-allowed'
                 : 'bg-[var(--apple-blue)] text-white hover:opacity-90 active:scale-[0.99]'
             }`}
           >
@@ -136,12 +136,12 @@ export default function CheckinPanel({
           <MilestoneTrack currentStreak={streak} />
 
           {!checkedInToday && nextMilestone && daysToNext != null && daysToNext > 0 && (
-            <div className="rounded-xl bg-[#F5F5F7] p-3 text-center text-xs text-[var(--apple-text-secondary)]">
+            <div className="rounded-xl bg-[var(--apple-light-gray)] p-3 text-center text-xs text-[var(--apple-text-secondary)]">
               再签 <span className="font-semibold text-[var(--apple-blue)]">{daysToNext}</span> 天可获得连签积分奖励
             </div>
           )}
           {checkedInToday && (
-            <div className="rounded-xl bg-[#F5F5F7] p-3 text-center text-xs text-[var(--apple-text-secondary)]">
+            <div className="rounded-xl bg-[var(--apple-light-gray)] p-3 text-center text-xs text-[var(--apple-text-secondary)]">
               今日已签到，明天再来
             </div>
           )}
@@ -153,14 +153,14 @@ export default function CheckinPanel({
 
 function CalendarCell({ day }: { day: CalendarDay }) {
   const dayNum = parseInt(day.date.slice(-2), 10)
-  let bg = 'bg-[#F2F2F7]'
+  let bg = 'bg-[var(--apple-light-gray)]'
   let textColor = 'text-[var(--apple-text)]'
   let icon: React.ReactNode = null
   const ringClass = day.is_today ? 'ring-2 ring-[var(--apple-blue)]' : ''
   const milestoneBorder = day.is_streak_bonus && day.checked ? 'border-2 border-[#FF9500]' : ''
 
   if (day.is_future) {
-    bg = 'bg-[#F9F9FB]'
+    bg = 'bg-[var(--apple-light-gray)] opacity-60'
     textColor = 'text-[var(--apple-text-tertiary)]'
   } else if (day.checked) {
     bg = 'bg-[var(--apple-blue)]'

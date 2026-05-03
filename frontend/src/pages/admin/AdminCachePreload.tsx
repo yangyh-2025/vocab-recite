@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react'
+import { useCallback, useState } from 'react'
 import {
   Card,
   Button,
@@ -9,6 +9,7 @@ import {
   Space,
   List,
   Input,
+  Alert,
 } from 'antd'
 import {
   DownloadOutlined,
@@ -17,17 +18,24 @@ import {
   DeleteOutlined,
 } from '@ant-design/icons'
 import { api } from '../../lib/api'
+import { useCacheJob } from '../../hooks/useCacheJob'
 
 const { Title } = Typography
 const { TextArea } = Input
 
+const formatTime = (ts?: number | null) => {
+  if (!ts) return '--'
+  try {
+    return new Date(ts * 1000).toLocaleString()
+  } catch {
+    return '--'
+  }
+}
+
 export default function AdminCachePreload() {
   const [cacheWords, setCacheWords] = useState('')
-  const [cacheLoading, setCacheLoading] = useState(false)
-  const [cacheProgress, setCacheProgress] = useState({ total: 0, skipped: 0, cached: 0, failed: 0 })
-  const [failedWords, setFailedWords] = useState<string[]>([])
   const [clearing, setClearing] = useState(false)
-  const abortControllerRef = useRef<AbortController | null>(null)
+  const cacheJob = useCacheJob('admin-batch')
 
   const handleImportFromWords = useCallback(async () => {
     try {
@@ -41,6 +49,35 @@ export default function AdminCachePreload() {
     }
   }, [])
 
+  const startWithWords = useCallback(
+    async (words: string[]) => {
+      const result = await cacheJob.start({ scope: 'admin-batch', words })
+      if (!result.ok) {
+        if (result.conflict) {
+          const c = result.conflict
+          Modal.warning({
+            title: '已有预热任务在运行',
+            content: `当前已有任务在跑：${c.scope_label} (${
+              (c.skipped || 0) + (c.cached || 0) + (c.failed || 0)
+            }/${c.total})。是否先停止再开始？`,
+            okText: '先停止再开始',
+            okCancel: true,
+            onOk: async () => {
+              await cacheJob.stop()
+              // Wait briefly for the running flag to flip then retry once.
+              setTimeout(() => {
+                void cacheJob.start({ scope: 'admin-batch', words })
+              }, 500)
+            },
+          })
+        } else if (result.error) {
+          message.error(`缓存预热失败: ${result.error}`)
+        }
+      }
+    },
+    [cacheJob],
+  )
+
   const handleCachePreload = useCallback(async () => {
     const words = cacheWords
       .split(/[\n,，;；]/)
@@ -51,87 +88,12 @@ export default function AdminCachePreload() {
       message.warning('请输入要缓存的单词')
       return
     }
+    await startWithWords(words)
+  }, [cacheWords, startWithWords])
 
-    setCacheLoading(true)
-    setCacheProgress({ total: words.length, skipped: 0, cached: 0, failed: 0 })
-    setFailedWords([])
-
-    const controller = new AbortController()
-    abortControllerRef.current = controller
-
-    try {
-      const response = await fetch('/api/cache/batch-preload', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ words }),
-        signal: controller.signal,
-      })
-      const reader = response.body?.getReader()
-      const decoder = new TextDecoder()
-
-      if (!reader) {
-        throw new Error('无法读取响应流')
-      }
-
-      let buffer = ''
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split('\n')
-        buffer = lines.pop() || ''
-
-        for (const line of lines) {
-          const trimmed = line.trim()
-          if (!trimmed.startsWith('data: ')) continue
-
-          const data = trimmed.slice(6)
-          if (!data) continue
-
-          try {
-            const event = JSON.parse(data)
-            if (event.done) {
-              const { summary } = event
-              message.success(
-                `缓存完成：共 ${summary.total} 个，跳过 ${summary.skipped} 个，生成 ${summary.cached} 个，失败 ${summary.failed} 个`
-              )
-            } else {
-              setCacheProgress((prev) => {
-                const next = { ...prev }
-                if (event.status === 'skipped') next.skipped += 1
-                else if (event.status === 'cached') next.cached += 1
-                else if (event.status === 'error') next.failed += 1
-                return next
-              })
-              if (event.status === 'error' && event.phrase) {
-                setFailedWords((prev) => [...prev, event.phrase])
-              }
-            }
-          } catch {
-            // ignore parse error
-          }
-        }
-      }
-    } catch (e) {
-      if (e instanceof Error && e.name === 'AbortError') {
-        message.info('已停止预热')
-      } else {
-        console.error('cache preload failed', e)
-        message.error(`缓存预热失败: ${e instanceof Error ? e.message : String(e)}`)
-      }
-    } finally {
-      setCacheLoading(false)
-      abortControllerRef.current = null
-    }
-  }, [cacheWords])
-
-  const handleStopPreload = useCallback(() => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort()
-      abortControllerRef.current = null
-    }
-  }, [])
+  const handleStopPreload = useCallback(async () => {
+    await cacheJob.stop()
+  }, [cacheJob])
 
   const handleClearCache = useCallback(() => {
     Modal.confirm({
@@ -170,14 +132,17 @@ export default function AdminCachePreload() {
     })
   }, [])
 
+  const { progress, isRunning, job, failedWords, otherScopeJob } = cacheJob
+
   const progressPercent =
-    cacheProgress.total > 0
-      ? Math.round(
-          ((cacheProgress.skipped + cacheProgress.cached + cacheProgress.failed) /
-            cacheProgress.total) *
-            100
-        )
+    progress.total > 0
+      ? Math.round((progress.processed / progress.total) * 100)
       : 0
+
+  const showLastSummary =
+    job && !isRunning && job.scope === 'admin-batch' && job.finished_at
+
+  const stopDisabled = !isRunning && job?.status !== 'stopping'
 
   return (
     <div>
@@ -195,6 +160,35 @@ export default function AdminCachePreload() {
           缓存预热
         </Title>
       </div>
+
+      {showLastSummary && (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16, borderRadius: 12 }}
+          message={`上次预热于 ${formatTime(job!.finished_at)} 完成 · 共 ${
+            job!.total
+          } 词 · 失败 ${job!.failed} 个`}
+        />
+      )}
+
+      {otherScopeJob && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16, borderRadius: 12 }}
+          message={`当前正在预热 ${otherScopeJob.scope_label} (${
+            (otherScopeJob.skipped || 0) +
+            (otherScopeJob.cached || 0) +
+            (otherScopeJob.failed || 0)
+          }/${otherScopeJob.total})，请先停止后再开始新任务`}
+          action={
+            <Button size="small" danger onClick={() => cacheJob.stop()}>
+              先停止
+            </Button>
+          }
+        />
+      )}
 
       <Card
         bordered={false}
@@ -218,17 +212,18 @@ export default function AdminCachePreload() {
           <Button
             icon={<DownloadOutlined />}
             onClick={handleImportFromWords}
-            disabled={cacheLoading}
+            disabled={isRunning}
             className="rounded-xl"
             size="large"
           >
             从单词库导入
           </Button>
-          {cacheLoading ? (
+          {isRunning ? (
             <Button
               danger
               icon={<CloseCircleOutlined />}
               onClick={handleStopPreload}
+              disabled={stopDisabled}
               className="rounded-xl"
               size="large"
             >
@@ -249,7 +244,7 @@ export default function AdminCachePreload() {
             danger
             icon={<DeleteOutlined />}
             onClick={handleClearCache}
-            disabled={cacheLoading}
+            disabled={isRunning}
             loading={clearing}
             className="rounded-xl"
             size="large"
@@ -258,17 +253,17 @@ export default function AdminCachePreload() {
           </Button>
         </Space>
 
-        {cacheProgress.total > 0 && (
+        {progress.total > 0 && (
           <div className="mt-5">
             <Progress
               percent={progressPercent}
-              status={cacheLoading ? 'active' : undefined}
+              status={isRunning ? 'active' : undefined}
               strokeColor="var(--apple-blue)"
               trailColor="#E5E5EA"
             />
             <p className="mt-2 text-sm text-[var(--apple-text-secondary)]">
-              总词数 {cacheProgress.total} · 已跳过 {cacheProgress.skipped} · 已生成{' '}
-              {cacheProgress.cached} · 失败 {cacheProgress.failed}
+              总词数 {progress.total} · 已跳过 {progress.skipped} · 已生成{' '}
+              {progress.cached} · 失败 {progress.failed}
             </p>
           </div>
         )}
@@ -281,7 +276,14 @@ export default function AdminCachePreload() {
               bordered
               dataSource={failedWords}
               renderItem={(item) => (
-                <List.Item className="text-sm">{item}</List.Item>
+                <List.Item className="text-sm">
+                  <span>{item.phrase}</span>
+                  {item.message && (
+                    <span className="text-xs text-[var(--apple-text-secondary)]">
+                      {item.message}
+                    </span>
+                  )}
+                </List.Item>
               )}
               className="mt-1 rounded-xl"
             />

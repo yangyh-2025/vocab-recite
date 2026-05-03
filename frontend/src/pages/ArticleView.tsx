@@ -372,7 +372,7 @@ export default function ArticleView() {
 
   if (!article) {
     return (
-      <div className="rounded-2xl bg-white py-20 text-center text-[var(--apple-text-secondary)] shadow-[var(--apple-shadow-md)]">
+      <div className="rounded-2xl bg-[var(--apple-card-bg)] py-20 text-center text-[var(--apple-text-secondary)] shadow-[var(--apple-shadow-md)]">
         文章不存在
       </div>
     )

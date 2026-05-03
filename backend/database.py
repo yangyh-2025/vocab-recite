@@ -21,7 +21,7 @@ DB_PATH = os.path.join(BASE_DIR, "data", "vocab.db")
 AUDIO_DIR = os.path.join(BASE_DIR, "data", "audio")
 AVATAR_DIR = os.path.join(BASE_DIR, "data", "avatars")
 
-CURRENT_SCHEMA_VERSION = 9
+CURRENT_SCHEMA_VERSION = 10
 
 
 async def init_db() -> None:
@@ -83,6 +83,10 @@ async def init_db() -> None:
         if current_version < 9:
             await _migrate_v9_checkin_points(db)
             await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (9,))
+
+        if current_version < 10:
+            await _migrate_v10_theme_preference(db)
+            await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (10,))
 
         await db.commit()
 
@@ -892,6 +896,17 @@ async def _migrate_v8_value_type_referral_planner(db: aiosqlite.Connection) -> N
 async def _migrate_v9_checkin_points(db: aiosqlite.Connection) -> None:
     """Add points_granted column to user_checkins for the new points-based check-in system."""
     await _ensure_column(db, "user_checkins", "points_granted", "INTEGER DEFAULT 0")
+    await db.commit()
+
+
+async def _migrate_v10_theme_preference(db: aiosqlite.Connection) -> None:
+    """Add theme_preference column to users for cross-device UI theme persistence.
+
+    Allowed values are 'light' | 'dark' | 'system' (validated at the API layer).
+    """
+    await _ensure_column(
+        db, "users", "theme_preference", "TEXT NOT NULL DEFAULT 'system'"
+    )
     await db.commit()
 
 

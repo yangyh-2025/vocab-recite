@@ -28,8 +28,17 @@ import {
 } from '@ant-design/icons'
 import { api, UserSelf } from '../lib/api'
 import { useAuth } from '../contexts/AuthContext'
+import { useTheme } from '../contexts/ThemeContext'
+import SegmentedControl from '../components/SegmentedControl'
+import type { SegmentedItem } from '../components/SegmentedControl'
 import { studyApi } from '../services/api'
 import type { StudyPlan, StudyProgress, WordBook } from '../types'
+
+const THEME_ITEMS: SegmentedItem[] = [
+  { key: 'light', label: '浅色' },
+  { key: 'dark', label: '深色' },
+  { key: 'system', label: '跟随系统' },
+]
 
 const DEFAULT_TOTAL_DAYS = 100
 const DEFAULT_WORDS_PER_DAY = 30
@@ -67,6 +76,7 @@ export default function Profile() {
   const auth = useAuth()
   const navigate = useNavigate()
   const user = auth.user as UserSelf
+  const { pref, setPref } = useTheme()
 
   const [form] = Form.useForm<ProfileFormValues>()
   const [avatar, setAvatar] = useState<string>(user?.avatar || '🐱')
@@ -239,7 +249,7 @@ export default function Profile() {
                     className={`flex items-center justify-center rounded-2xl text-2xl transition-all ${
                       active
                         ? 'bg-[rgba(0,122,255,0.12)] ring-2 ring-[var(--apple-blue)]'
-                        : 'bg-[#F5F5F7] hover:bg-[#EBEBED]'
+                        : 'bg-[var(--apple-light-gray)] hover:bg-[#EBEBED]'
                     }`}
                     style={{ width: 48, height: 48 }}
                   >
@@ -311,6 +321,23 @@ export default function Profile() {
             </Space>
           </Form.Item>
         </Form>
+      </Card>
+
+      {/* Appearance */}
+      <Card
+        title={<span className="text-base font-semibold">外观</span>}
+        style={{ borderRadius: 20 }}
+      >
+        <div className="text-sm text-[var(--apple-text-secondary)]">
+          主题模式 - 选择全局主题，「跟随系统」会根据设备设置自动切换。
+        </div>
+        <div className="mt-3">
+          <SegmentedControl
+            items={THEME_ITEMS}
+            value={pref}
+            onChange={(key) => setPref(key as 'light' | 'dark' | 'system')}
+          />
+        </div>
       </Card>
 
       {/* Privacy & Security entry */}
@@ -484,7 +511,7 @@ function StudyProgressCard({ progress, onGo, onAbandon, onRefresh }: StudyProgre
               percent={todayPercent}
               showInfo={false}
               strokeColor="var(--apple-blue)"
-              trailColor="#E5E5EA"
+              trailColor="var(--apple-border)"
             />
           </div>
 
@@ -499,7 +526,7 @@ function StudyProgressCard({ progress, onGo, onAbandon, onRefresh }: StudyProgre
               percent={masteryPercent}
               showInfo={false}
               strokeColor="var(--apple-green)"
-              trailColor="#E5E5EA"
+              trailColor="var(--apple-border)"
             />
           </div>
 
@@ -641,7 +668,7 @@ function StudyProgressCard({ progress, onGo, onAbandon, onRefresh }: StudyProgre
                 >
                   <List.Item.Meta
                     avatar={
-                      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#F5F5F7] text-2xl">
+                      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--apple-light-gray)] text-2xl">
                         {book.cover_emoji || '📘'}
                       </span>
                     }
@@ -701,7 +728,7 @@ function StudyProgressCard({ progress, onGo, onAbandon, onRefresh }: StudyProgre
 
 function StatCell({ label, value }: { label: string; value: number }) {
   return (
-    <div className="rounded-xl bg-[#F9F9FB] px-3 py-2.5 text-center">
+    <div className="rounded-xl bg-[var(--apple-light-gray)] px-3 py-2.5 text-center">
       <div className="text-lg font-semibold text-[var(--apple-text)]">{value}</div>
       <div className="mt-0.5 text-xs text-[var(--apple-text-secondary)]">{label}</div>
     </div>

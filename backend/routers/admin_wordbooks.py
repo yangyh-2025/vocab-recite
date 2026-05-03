@@ -14,16 +14,13 @@ Routes (all behind get_current_admin):
 
 from __future__ import annotations
 
-import asyncio
 import io
-import json
 import logging
 import sqlite3
 from typing import List
 
 import openpyxl
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 
 from database import get_db
 from deps import get_current_admin
@@ -35,8 +32,7 @@ from models import (
     WordBookOut,
     WordBookUpdate,
 )
-from services.llm import lookup_word
-from services.tts import generate_tts_audio
+from services.cache_jobs import JobConflictError
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin/word-books", tags=["admin-word-books"])
@@ -293,121 +289,42 @@ async def delete_entry(
 
 
 # ---------------------------------------------------------------------------
-# Cache preheat (SSE)
+# Cache preheat (forwards to the cache-jobs registry)
 # ---------------------------------------------------------------------------
-
-async def _get_cache_status(db, phrase: str) -> str:
-    async with db.execute(
-        "SELECT result, audio_data FROM lookup_cache WHERE phrase = ?", (phrase,)
-    ) as cur:
-        row = await cur.fetchone()
-    if not row or not row["result"]:
-        return "none"
-    if row["audio_data"]:
-        return "full"
-    return "text_only"
-
 
 @router.post("/{book_id}/preheat")
 async def preheat_book(
     book_id: int,
+    request: Request,
     _: dict = Depends(get_current_admin),
 ):
-    """Stream cache preheat progress for every word in a book."""
+    """Schedule a cache preheat job for every word in the given book.
+
+    The actual work runs as a background task in `app.state.cache_jobs`;
+    progress is streamed via `/api/admin/cache-jobs/stream`.
+    """
     async with get_db() as db:
         async with db.execute(
-            "SELECT word FROM word_book_entries WHERE book_id = ? ORDER BY order_index, id",
-            (book_id,),
+            "SELECT name FROM word_books WHERE id = ?", (book_id,)
         ) as cur:
-            rows = await cur.fetchall()
-    words = [r["word"] for r in rows]
+            book = await cur.fetchone()
+    if not book:
+        raise HTTPException(status_code=404, detail="词书不存在")
 
-    if not words:
-        async def empty_stream():
-            yield f'data: {json.dumps({"done": True, "summary": {"total": 0, "skipped": 0, "cached": 0, "failed": 0}})}\n\n'
-        return StreamingResponse(empty_stream(), media_type="text/event-stream")
-
-    async with get_db() as db:
-        none_words: list[str] = []
-        text_only_words: list[str] = []
-        full_words: list[str] = []
-        for word in words:
-            status = await _get_cache_status(db, word)
-            if status == "full":
-                full_words.append(word)
-            elif status == "text_only":
-                text_only_words.append(word)
-            else:
-                none_words.append(word)
-
-    async def event_stream():
-        for word in full_words:
-            yield f'data: {json.dumps({"phrase": word, "status": "skipped"})}\n\n'
-
-        semaphore = asyncio.Semaphore(5)
-        cached_count = 0
-        failed_count = 0
-
-        async def process_full(word: str):
-            async with semaphore:
-                try:
-                    result_text = await asyncio.wait_for(lookup_word(word), timeout=45.0)
-                    json.loads(result_text)
-                except Exception as exc:
-                    return {"phrase": word, "status": "error", "message": str(exc)}
-                try:
-                    audio_data = await asyncio.wait_for(generate_tts_audio(word), timeout=30.0)
-                except Exception as exc:
-                    return {"phrase": word, "status": "error", "message": f"翻译成功但音频失败: {exc}"}
-                try:
-                    async with get_db() as db:
-                        await db.execute(
-                            "INSERT OR REPLACE INTO lookup_cache (phrase, result, audio_data) VALUES (?, ?, ?)",
-                            (word, result_text, audio_data),
-                        )
-                        await db.commit()
-                except Exception as exc:
-                    return {"phrase": word, "status": "error", "message": str(exc)}
-                return {"phrase": word, "status": "cached"}
-
-        async def process_audio(word: str):
-            async with semaphore:
-                try:
-                    audio_data = await asyncio.wait_for(generate_tts_audio(word), timeout=30.0)
-                except Exception as exc:
-                    return {"phrase": word, "status": "error", "message": str(exc)}
-                try:
-                    async with get_db() as db:
-                        await db.execute(
-                            "UPDATE lookup_cache SET audio_data = ? WHERE phrase = ?",
-                            (audio_data, word),
-                        )
-                        await db.commit()
-                except Exception as exc:
-                    return {"phrase": word, "status": "error", "message": str(exc)}
-                return {"phrase": word, "status": "cached"}
-
-        all_jobs = [(w, process_full) for w in none_words] + [
-            (w, process_audio) for w in text_only_words
-        ]
-        BATCH = 50
-        for i in range(0, len(all_jobs), BATCH):
-            batch = all_jobs[i:i + BATCH]
-            tasks = [asyncio.create_task(p(w)) for w, p in batch]
-            for completed in asyncio.as_completed(tasks):
-                result = await completed
-                if result["status"] == "cached":
-                    cached_count += 1
-                elif result["status"] == "error":
-                    failed_count += 1
-                yield f'data: {json.dumps(result)}\n\n'
-
-        summary = {
-            "total": len(words),
-            "skipped": len(full_words),
-            "cached": cached_count,
-            "failed": failed_count,
-        }
-        yield f'data: {json.dumps({"done": True, "summary": summary})}\n\n'
-
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    registry = request.app.state.cache_jobs
+    try:
+        job = await registry.start_wordbook(book_id, book["name"])
+    except JobConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "已有预热任务在运行",
+                "current_job": registry.snapshot(exc.current_job),
+            },
+        )
+    return {
+        "job_id": job.job_id,
+        "status": job.status,
+        "total": job.total,
+        "skipped": job.skipped,
+    }

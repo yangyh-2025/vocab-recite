@@ -33,6 +33,25 @@
   --safe-right: env(safe-area-inset-right);
 }
 
+/* ===== Dark Mode 变量覆盖（参考 iOS dark mode systemBackground 体系） ===== */
+:root[data-theme="dark"] {
+  --apple-bg: #000000;
+  --apple-card-bg: #1C1C1E;
+  --apple-text: #F5F5F7;
+  --apple-text-secondary: #98989D;
+  --apple-text-tertiary: #6E6E73;
+  --apple-border: #38383A;
+  --apple-light-gray: #2C2C2E;
+  --apple-glass: rgba(28, 28, 30, 0.78);
+  --apple-glass-border: rgba(255, 255, 255, 0.08);
+  --apple-shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --apple-shadow-md: 0 4px 20px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.3);
+  --apple-shadow-lg: 0 8px 40px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+:root[data-theme="dark"] ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.18); }
+:root[data-theme="dark"] ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.28); }
+
 /* 基础重置 */
 * {
   -webkit-tap-highlight-color: transparent;
@@ -156,6 +175,10 @@ body {
   background: rgba(0, 122, 255, 0.04) !important;
 }
 
+:root[data-theme="dark"] .ant-table-tbody > tr:hover > td {
+  background: rgba(0, 122, 255, 0.16) !important;
+}
+
 .ant-table-thead > tr > th {
   /* iOS-style: no header gray block */
   background-color: transparent !important;
@@ -172,7 +195,7 @@ body {
 .ant-input,
 .ant-input-affix-wrapper,
 .ant-select-selector {
-  background: #F5F5F7 !important;
+  background: var(--apple-light-gray) !important;
   border-color: transparent !important;
   transition: all 0.2s ease;
 }
@@ -180,7 +203,7 @@ body {
 .ant-input:focus,
 .ant-input-affix-wrapper:focus-within,
 .ant-select-focused .ant-select-selector {
-  background: #FFFFFF !important;
+  background: var(--apple-card-bg) !important;
   border-color: var(--apple-blue) !important;
   box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.1) !important;
 }
@@ -207,9 +230,9 @@ body {
 }
 
 .ant-btn-primary[disabled] {
-  background: #E5E5EA !important;
-  border-color: #E5E5EA !important;
-  color: #A1A1A6 !important;
+  background: var(--apple-border) !important;
+  border-color: var(--apple-border) !important;
+  color: var(--apple-text-tertiary) !important;
   box-shadow: none !important;
 }
 
@@ -222,7 +245,7 @@ body {
 .ant-modal .ant-btn-default,
 .ant-form .ant-btn-default,
 .ant-table .ant-btn-default {
-  background: #FFFFFF;
+  background: var(--apple-card-bg);
 }
 
 .ant-btn-default:hover {
@@ -232,6 +255,10 @@ body {
 
 .ant-btn-text:hover {
   background: rgba(0, 0, 0, 0.04) !important;
+}
+
+:root[data-theme="dark"] .ant-btn-text:hover {
+  background: rgba(255, 255, 255, 0.06) !important;
 }
 
 /* Primary danger 按钮：实心红底白字（高强度，用于最终确认类操作） */
@@ -255,7 +282,7 @@ body {
 
 /* Default danger 按钮：白底红字红边（克制，用于次要的破坏性操作） */
 .ant-btn-dangerous:not(.ant-btn-primary):not(.ant-btn-text):not(.ant-btn-link) {
-  background: #FFFFFF !important;
+  background: var(--apple-card-bg) !important;
   border-color: var(--apple-red) !important;
   color: var(--apple-red) !important;
 }
@@ -333,7 +360,7 @@ body {
 
 /* Slider 样式 */
 .ant-slider-rail {
-  background: #E5E5EA !important;
+  background: var(--apple-border) !important;
   height: 4px !important;
   border-radius: 2px !important;
 }
@@ -347,7 +374,7 @@ body {
 .ant-slider-handle {
   width: 16px !important;
   height: 16px !important;
-  border: 2px solid #fff !important;
+  border: 2px solid var(--apple-card-bg) !important;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2) !important;
 }
 
@@ -448,10 +475,10 @@ body {
   justify-content: space-around;
   align-items: center;
   padding: 6px 0 calc(6px + var(--safe-bottom));
-  background: rgba(255, 255, 255, 0.78);
+  background: var(--apple-glass);
   backdrop-filter: blur(20px) saturate(180%);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
-  border-top: 0.5px solid rgba(0, 0, 0, 0.1);
+  border-top: 0.5px solid var(--apple-glass-border);
 }
 
 .mobile-tab-bar-item {
@@ -545,7 +572,7 @@ body {
   display: flex;
   align-items: center;
   gap: 12px;
-  background: #F5F5F7;
+  background: var(--apple-light-gray);
   border-radius: var(--apple-radius-lg);
   padding: 12px 16px;
 }
@@ -579,7 +606,7 @@ body {
 .audio-progress-bar {
   flex: 1;
   height: 4px;
-  background: #D1D1D6;
+  background: var(--apple-border);
   border-radius: 2px;
   position: relative;
   cursor: pointer;
@@ -597,7 +624,7 @@ body {
   top: 50%;
   width: 14px;
   height: 14px;
-  background: #fff;
+  background: var(--apple-card-bg);
   border: 2px solid var(--apple-blue);
   border-radius: 50%;
   transform: translate(-50%, -50%);
@@ -620,7 +647,7 @@ body {
 
 /* ===== 搜索框 ===== */
 .apple-search {
-  background: #F5F5F7;
+  background: var(--apple-light-gray);
   border: none;
   border-radius: var(--apple-radius);
   padding: 10px 16px;
@@ -631,7 +658,7 @@ body {
 }
 
 .apple-search:focus {
-  background: #fff;
+  background: var(--apple-card-bg);
   box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.12);
 }
 
@@ -652,6 +679,10 @@ body {
 .mobile-card:active {
   transform: scale(0.98);
   background: #F9F9FB;
+}
+
+:root[data-theme="dark"] .mobile-card:active {
+  background: #2A2A2C;
 }
 
 /* ===== 响应式断点补充 ===== */
@@ -683,7 +714,7 @@ body {
 /* ===== 查词页面样式 ===== */
 
 .dict-page-search {
-  background: #F5F5F7 !important;
+  background: var(--apple-light-gray) !important;
   border-color: transparent !important;
   transition: all 0.2s ease !important;
 }
@@ -692,9 +723,13 @@ body {
   background: #EBEBED !important;
 }
 
+:root[data-theme="dark"] .dict-page-search:hover {
+  background: #3A3A3C !important;
+}
+
 .dict-page-search:focus,
 .dict-page-search.ant-input-focused {
-  background: #FFFFFF !important;
+  background: var(--apple-card-bg) !important;
   border-color: var(--apple-blue) !important;
   box-shadow: 0 0 0 4px rgba(0, 122, 255, 0.12) !important;
 }

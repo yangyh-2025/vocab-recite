@@ -27,7 +27,7 @@ export default function MilestoneTrack({
   const allCompleted = nextIdx === -1
 
   return (
-    <div className="rounded-2xl bg-[#F5F5F7] p-4">
+    <div className="rounded-2xl bg-[var(--apple-light-gray)] p-4">
       <div className="mb-2 text-xs font-medium text-[var(--apple-text-secondary)]">
         签到连签奖励
       </div>
@@ -44,7 +44,7 @@ export default function MilestoneTrack({
             nodeClass += ' bg-[var(--apple-green)]'
           } else if (isNext) {
             nodeClass +=
-              ' bg-white text-[var(--apple-blue)] ring-2 ring-[var(--apple-blue)]'
+              ' bg-[var(--apple-card-bg)] text-[var(--apple-blue)] ring-2 ring-[var(--apple-blue)]'
           } else {
             nodeClass += ' bg-[#D2D2D7] text-white'
           }

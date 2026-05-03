@@ -429,7 +429,7 @@ export default function StudySession() {
 
   if (!queue || !queue.plan) {
     return (
-      <div className="page-fade-in mx-auto max-w-2xl rounded-2xl bg-white p-8 text-center shadow-[var(--apple-shadow-md)]">
+      <div className="page-fade-in mx-auto max-w-2xl rounded-2xl bg-[var(--apple-card-bg)] p-8 text-center shadow-[var(--apple-shadow-md)]">
         <p className="text-[var(--apple-text)]">尚未创建学习计划</p>
         <Button type="primary" className="mt-4 rounded-xl" onClick={() => navigate('/study')}>
           去创建计划
@@ -440,7 +440,7 @@ export default function StudySession() {
 
   if (!currentCard) {
     return (
-      <div className="page-fade-in mx-auto max-w-2xl rounded-2xl bg-white p-8 text-center shadow-[var(--apple-shadow-md)]">
+      <div className="page-fade-in mx-auto max-w-2xl rounded-2xl bg-[var(--apple-card-bg)] p-8 text-center shadow-[var(--apple-shadow-md)]">
         <div className="text-[40px]">🎉</div>
         <h2 className="mt-2 text-xl font-semibold text-[var(--apple-text)]">今日学习已完成</h2>
         <p className="mt-1 text-sm text-[var(--apple-text-secondary)]">
@@ -462,7 +462,7 @@ export default function StudySession() {
 
   // ---- Front face ---------------------------------------------------------
   const front = (
-    <div className="flex h-full flex-col rounded-[20px] bg-white shadow-[var(--apple-shadow-md)]">
+    <div className="flex h-full flex-col rounded-[20px] bg-[var(--apple-card-bg)] shadow-[var(--apple-shadow-md)]">
       <div className="flex-1 overflow-y-auto px-6 pb-4 pt-6">
         <div className="flex items-start justify-between">
           <div className="text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]">
@@ -477,7 +477,7 @@ export default function StudySession() {
           >
             <button
               type="button"
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F2F2F7] text-[var(--apple-text-tertiary)] transition-colors hover:bg-[#E5E5EA] hover:text-[var(--apple-text)]"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--apple-light-gray)] text-[var(--apple-text-tertiary)] transition-colors hover:bg-[var(--apple-border)] hover:text-[var(--apple-text)]"
               title="加入「已学会」"
             >
               <CloseOutlined style={{ fontSize: 14 }} />
@@ -501,7 +501,7 @@ export default function StudySession() {
               <button
                 type="button"
                 onClick={() => playAudio(word)}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F2F2F7] text-[var(--apple-text)] transition-colors hover:bg-[#E5E5EA]"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--apple-light-gray)] text-[var(--apple-text)] transition-colors hover:bg-[var(--apple-border)]"
                 title="播放发音"
               >
                 <SoundOutlined style={{ fontSize: 14 }} />
@@ -523,7 +523,7 @@ export default function StudySession() {
               <button
                 type="button"
                 onClick={() => playTextAudio(firstExample)}
-                className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F2F2F7] text-[var(--apple-text)] transition-colors hover:bg-[#E5E5EA]"
+                className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--apple-light-gray)] text-[var(--apple-text)] transition-colors hover:bg-[var(--apple-border)]"
                 title="播放例句"
               >
                 <SoundOutlined style={{ fontSize: 14 }} />
@@ -566,7 +566,7 @@ export default function StudySession() {
 
   // ---- Back face ----------------------------------------------------------
   const back = (
-    <div className="flex h-full flex-col rounded-[20px] bg-white shadow-[var(--apple-shadow-md)]">
+    <div className="flex h-full flex-col rounded-[20px] bg-[var(--apple-card-bg)] shadow-[var(--apple-shadow-md)]">
       <div className="flex-1 overflow-y-auto px-5 pb-4 pt-5">
         <div className="flex items-start justify-between">
           <div className="flex items-center gap-3">
@@ -581,7 +581,7 @@ export default function StudySession() {
             <button
               type="button"
               onClick={() => playAudio(word)}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F2F2F7] text-[var(--apple-text)] transition-colors hover:bg-[#E5E5EA]"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--apple-light-gray)] text-[var(--apple-text)] transition-colors hover:bg-[var(--apple-border)]"
               title="播放发音"
             >
               <SoundOutlined style={{ fontSize: 14 }} />
@@ -596,7 +596,7 @@ export default function StudySession() {
           >
             <button
               type="button"
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F2F2F7] text-[var(--apple-text-tertiary)] transition-colors hover:bg-[#E5E5EA] hover:text-[var(--apple-text)]"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--apple-light-gray)] text-[var(--apple-text-tertiary)] transition-colors hover:bg-[var(--apple-border)] hover:text-[var(--apple-text)]"
               title="加入「已学会」"
             >
               <CloseOutlined style={{ fontSize: 14 }} />
@@ -655,7 +655,7 @@ export default function StudySession() {
             返回
           </Button>
           <div className="flex flex-1 items-center gap-2 px-1">
-            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#E5E5EA]">
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--apple-border)]">
               <div
                 className="h-full rounded-full bg-[var(--apple-blue)] transition-all duration-300"
                 style={{ width: `${progressPct}%` }}
