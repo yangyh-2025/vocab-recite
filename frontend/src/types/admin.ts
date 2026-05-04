@@ -116,3 +116,68 @@ export const TTS_VOICES: TTSVoiceOption[] = [
   { id: 'Milo', name: 'Milo', lang: '英文', gender: '男性' },
   { id: 'Dean', name: 'Dean', lang: '英文', gender: '男性' },
 ];
+
+// Agent V3 admin types
+
+export interface AgentRunOut {
+  id: number;
+  user_id: number;
+  username?: string | null;
+  plan_date: string;
+  status: string;
+  priority: string;
+  words_ready_at?: string | null;
+  article_ready_at?: string | null;
+  audio_ready_at?: string | null;
+  complete_at?: string | null;
+  article_id?: number | null;
+  llm_model?: string | null;
+  llm_tokens: number;
+  tts_chars: number;
+  degraded: number;
+  degrade_reason?: string | null;
+  error?: string | null;
+  created_at: string;
+  generator_version?: string | null;
+}
+
+export interface AgentBudgetPlatform {
+  stat_date: string;
+  llm_tokens: number;
+  tts_chars: number;
+  llm_limit: number;
+  tts_limit: number;
+  run_count: number;
+  fail_count: number;
+  updated_at: string;
+}
+
+export interface AgentBudgetUser {
+  user_id: number;
+  username?: string | null;
+  llm_tokens: number;
+  tts_chars: number;
+  run_count: number;
+  spend_score: number;
+}
+
+export interface AgentBudgetResponse {
+  stat_date: string;
+  platform: AgentBudgetPlatform | null;
+  top_spenders: AgentBudgetUser[];
+}
+
+export interface AgentJobSnapshot {
+  job_id?: string | null;
+  user_id?: number | null;
+  plan_date?: string | null;
+  priority?: string | null;
+  status?: string | null;
+  flags?: Record<string, any>;
+  error?: string | null;
+}
+
+export interface AgentJobsCurrentResponse {
+  queue_lengths: Record<string, number>;
+  in_flight: AgentJobSnapshot[];
+}

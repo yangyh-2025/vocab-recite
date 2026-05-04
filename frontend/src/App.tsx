@@ -49,6 +49,7 @@ import AdminMarketing from './pages/admin/AdminMarketing'
 import CaptchaConfig from './pages/admin/CaptchaConfig'
 import AdminCachePreload from './pages/admin/AdminCachePreload'
 import AdminWordBooks from './pages/admin/AdminWordBooks'
+import AdminAgent from './pages/admin/AdminAgent'
 import Codes from './pages/admin/Codes'
 import Users from './pages/admin/Users'
 import InviteFloatingWidget from './components/InviteFloatingWidget'
@@ -306,6 +307,7 @@ function App() {
               <Route path="/admin/login" element={<AdminLogin />} />
               <Route path="/admin" element={<RequireAdmin><AdminLayout /></RequireAdmin>}>
                 <Route index element={<AdminDashboard />} />
+                <Route path="agent" element={<AdminAgent />} />
                 <Route path="llm" element={<LLMConfig />} />
                 <Route path="email" element={<EmailConfig />} />
                 <Route path="marketing" element={<AdminMarketing />} />
