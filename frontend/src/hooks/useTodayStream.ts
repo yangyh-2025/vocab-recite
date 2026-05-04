@@ -34,6 +34,13 @@ export interface TodayState {
   blocked: boolean
   blockReason: string | null
   loading: boolean
+  // Live preview of the article body as it streams from the LLM. Empty until
+  // the first ``article_chunk`` arrives; cleared automatically when a fresh
+  // run starts or a terminal status is reached. ``streamingActive`` is true
+  // between the first chunk and the ``article_ready`` event so the UI can
+  // distinguish "still arriving" from "stale buffer".
+  streamingContent: string
+  streamingActive: boolean
   refresh: () => Promise<void>
 }
 
@@ -47,6 +54,7 @@ export interface TodayStreamEvent {
     | 'blocked'
     | 'progress'
     | 'state'
+    | 'article_chunk'
   run_id?: number
   user_id?: number
   plan_date?: string
@@ -95,11 +103,14 @@ export function useTodayStream(): TodayState {
   const [blocked, setBlocked] = useState(false)
   const [blockReason, setBlockReason] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [streamingContent, setStreamingContent] = useState<string>('')
+  const [streamingActive, setStreamingActive] = useState(false)
 
   const esRef = useRef<EventSource | null>(null)
   const retryRef = useRef(0)
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const closedRef = useRef(false)
+  const streamingRunIdRef = useRef<number | null>(null)
 
   const applyStateSnapshot = useCallback((snap: ApiStateResponse) => {
     setRun(snap.run)
@@ -184,6 +195,30 @@ export function useTodayStream(): TodayState {
         }
         break
       }
+      case 'article_chunk': {
+        const data =
+          ev.data && typeof ev.data === 'object'
+            ? (ev.data as Record<string, unknown>)
+            : {}
+        const chunk = typeof data.chunk === 'string' ? data.chunk : ''
+        if (!chunk) break
+        const incomingRunId = typeof ev.run_id === 'number' ? ev.run_id : null
+        if (
+          incomingRunId !== null &&
+          streamingRunIdRef.current !== null &&
+          streamingRunIdRef.current !== incomingRunId
+        ) {
+          // New run started — drop the prior buffer so the preview tracks
+          // the run currently emitting chunks.
+          streamingRunIdRef.current = incomingRunId
+          setStreamingContent(chunk)
+        } else {
+          if (incomingRunId !== null) streamingRunIdRef.current = incomingRunId
+          setStreamingContent((prev) => prev + chunk)
+        }
+        setStreamingActive(true)
+        break
+      }
       case 'words_ready':
         setWordsReady(true)
         advanceStatus('words_ready')
@@ -191,6 +226,10 @@ export function useTodayStream(): TodayState {
       case 'article_ready':
         setArticleReady(true)
         advanceStatus('article_ready')
+        // Article has been persisted — REST will replace the streaming
+        // preview shortly. Keep the buffer around for the brief gap so
+        // the UI does not flash, but stop the live indicator.
+        setStreamingActive(false)
         break
       case 'audio_ready':
         setAudioReady(true)
@@ -199,6 +238,7 @@ export function useTodayStream(): TodayState {
         advanceStatus('complete')
         setWordsReady(true)
         setArticleReady(true)
+        setStreamingActive(false)
         if (ev.data && typeof ev.data === 'object') {
           const data = ev.data as Record<string, unknown>
           if (data.audio_ready) setAudioReady(true)
@@ -206,6 +246,8 @@ export function useTodayStream(): TodayState {
         break
       case 'failed': {
         advanceStatus('failed')
+        setStreamingActive(false)
+        setStreamingContent('')
         const reason =
           ev.data && typeof ev.data === 'object'
             ? (ev.data as Record<string, unknown>).error
@@ -215,6 +257,8 @@ export function useTodayStream(): TodayState {
       }
       case 'blocked': {
         setBlocked(true)
+        setStreamingActive(false)
+        setStreamingContent('')
         const reason =
           ev.data && typeof ev.data === 'object'
             ? (ev.data as Record<string, unknown>).reason
@@ -322,6 +366,8 @@ export function useTodayStream(): TodayState {
     blocked,
     blockReason,
     loading,
+    streamingContent,
+    streamingActive,
     refresh,
   }
 }

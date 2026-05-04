@@ -520,6 +520,44 @@ export default function StudyArticleToday() {
   }
 
   if (!article) {
+    if (today.streamingContent) {
+      return (
+        <div className="page-fade-in mx-auto max-w-2xl">
+          <Card classNames={{ body: 'p-5 md:p-6' }}>
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wide text-[var(--apple-text-secondary)]">
+                  正在生成今日文章
+                </span>
+                {today.streamingActive && (
+                  <span className="relative flex h-2 w-2">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--apple-blue)] opacity-75" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-[var(--apple-blue)]" />
+                  </span>
+                )}
+              </div>
+              <Button
+                type="text"
+                size="small"
+                icon={<LeftOutlined />}
+                onClick={() => navigate('/study')}
+                className="shrink-0 rounded-lg text-[var(--apple-text-secondary)]"
+              >
+                返回
+              </Button>
+            </div>
+            <Paragraph className="whitespace-pre-wrap text-base leading-[1.8] md:text-lg md:leading-[1.9]">
+              {today.streamingContent}
+              {today.streamingActive && (
+                <span className="ml-0.5 inline-block animate-pulse text-[var(--apple-blue)]">
+                  ▍
+                </span>
+              )}
+            </Paragraph>
+          </Card>
+        </div>
+      )
+    }
     return (
       <div className="page-fade-in mx-auto max-w-2xl">
         <Card classNames={{ body: 'p-6' }}>
