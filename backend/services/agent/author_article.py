@@ -15,11 +15,13 @@ contract relies on that prefix to mark ``degraded=3``.
 
 from __future__ import annotations
 
+import hashlib
 import logging
-from typing import Iterable
+from typing import Awaitable, Callable, Iterable, Optional
 
 from database import get_db
 from services.agent.types import ArticleDraft, LintIssue, ProfileSnapshot
+from services.agent.utils import shanghai_now
 from services.llm import LEVEL_CONSTRAINTS, chat_completion
 
 logger = logging.getLogger(__name__)
@@ -41,6 +43,38 @@ _DEFAULT_GENRE = "记叙文"
 _DEFAULT_THEME = "日常生活"
 
 
+# Per-level rotating (genre → themes) pools. The writer picks one (genre, theme)
+# pair per (date, user_id) hash so a user sees variety across days without ever
+# being stranded on a topic outside their level.
+_GENRE_THEMES_BY_LEVEL: dict[str, list[tuple[str, list[str]]]] = {
+    "小学": [
+        ("记叙文", ["家庭日常", "校园生活", "我的宠物", "假期记事", "节日见闻", "美食时光", "周末活动"]),
+        ("说明文", ["小动物", "天气与季节", "玩具世界", "学校运动"]),
+    ],
+    "初中": [
+        ("记叙文", ["友情故事", "校园趣事", "成长片段", "旅行见闻", "运动会", "兴趣爱好", "假期生活"]),
+        ("说明文", ["科技产品", "环保行动", "动物保护", "健康饮食", "城市风貌"]),
+        ("应用文", ["一封书信", "学校通知", "日记一则", "邀请函"]),
+    ],
+    "高中": [
+        ("议论文", ["科技与生活", "传统文化", "环保与可持续", "教育与成长", "理想与现实"]),
+        ("记叙文", ["成长故事", "社会观察", "人物片段", "旅行见闻", "校园回忆"]),
+        ("说明文", ["科普现象", "文化习俗", "城市与乡村", "媒介素养"]),
+    ],
+    "六级": [
+        ("议论文", ["教育公平", "科技与人文", "城市化进程", "气候变化", "全球化与本土"]),
+        ("记叙文", ["人物特写", "历史片段", "文化变迁", "陌生城市"]),
+        ("说明文", ["科学发现", "经济现象", "心理学常识", "传播媒介"]),
+    ],
+    "考研": [
+        ("议论文", ["人工智能与社会", "可持续发展", "代际差异", "媒介与认知", "教育改革", "科技伦理"]),
+        ("说明文", ["前沿科技", "社会心理学", "经济模型", "公共政策"]),
+        ("记叙文", ["人物剪影", "历史回望", "文化片段"]),
+    ],
+}
+_DEFAULT_GENRE_THEMES = _GENRE_THEMES_BY_LEVEL["初中"]
+
+
 def _resolve_level(prefer_level: str | None) -> tuple[str, str]:
     """Return (level_label, level_constraint_text)."""
     if not prefer_level:
@@ -50,6 +84,43 @@ def _resolve_level(prefer_level: str | None) -> tuple[str, str]:
         label, f"词汇难度应匹配{label}水平。"
     )
     return label, constraint
+
+
+def _pick_genre_theme(
+    level: str,
+    user_id: int,
+    blacklist: Iterable[str] | None = None,
+    recent: Iterable[str] | None = None,
+) -> tuple[str, str]:
+    """Deterministically pick (genre, theme) for today, varying per user.
+
+    Uses (date, user_id) as the seed so a single user sees a different theme
+    each day, while different users on the same day get distinct picks. Any
+    theme already on the user's blacklist or in the recent-served list is
+    skipped if a non-conflicting alternative exists in the same pool.
+    """
+    pool = _GENRE_THEMES_BY_LEVEL.get(level, _DEFAULT_GENRE_THEMES)
+    if not pool:
+        return _DEFAULT_GENRE, _DEFAULT_THEME
+
+    today = shanghai_now().date()
+    seed = f"{today.toordinal()}|{int(user_id)}".encode("utf-8")
+    h = int(hashlib.md5(seed).hexdigest(), 16)
+    genre, themes = pool[h % len(pool)]
+    if not themes:
+        return genre, _DEFAULT_THEME
+
+    avoid = {(t or "").strip() for t in (blacklist or []) if t}
+    avoid.update((t or "").strip() for t in (recent or []) if t)
+    n = len(themes)
+    start = (h // 7) % n
+    for offset in range(n):
+        candidate = themes[(start + offset) % n]
+        if candidate not in avoid:
+            return genre, candidate
+    # Everything's blacklisted/recent — fall back to the rotation pick anyway
+    # so we don't end up with the literal default theme for a fancy level.
+    return genre, themes[start]
 
 
 def _compute_word_count_bounds(n: int) -> tuple[int, int]:
@@ -87,6 +158,50 @@ async def _recent_topics(user_id: int, days: int = 5) -> list[str]:
     return result
 
 
+async def _known_words_pool(user_id: int, limit: int = 50) -> list[str]:
+    """Return up to ``limit`` words the user already knows (status>=1).
+
+    Surfaces familiar vocabulary the writer can lean on as filler — keeps the
+    article comfortable to read so the new/lapsed target words stand out.
+    """
+    sql = (
+        "SELECT word FROM user_study_cards "
+        "WHERE user_id = ? AND status >= 1 "
+        "ORDER BY repetitions DESC, last_reviewed_at DESC "
+        "LIMIT ?"
+    )
+    out: list[str] = []
+    try:
+        async with get_db() as db:
+            async with db.execute(sql, (user_id, int(limit))) as cur:
+                async for row in cur:
+                    w = (row["word"] or "").strip()
+                    if w:
+                        out.append(w)
+    except Exception as exc:
+        logger.warning("author_article: known_words_pool failed user=%s: %s", user_id, exc)
+    return out
+
+
+async def _top_lookups(user_id: int, limit: int = 5) -> list[str]:
+    """Return up to ``limit`` most recently looked-up phrases for this user."""
+    sql = (
+        "SELECT phrase FROM lookup_history "
+        "WHERE user_id = ? ORDER BY last_at DESC LIMIT ?"
+    )
+    out: list[str] = []
+    try:
+        async with get_db() as db:
+            async with db.execute(sql, (user_id, int(limit))) as cur:
+                async for row in cur:
+                    p = (row["phrase"] or "").strip()
+                    if p:
+                        out.append(p)
+    except Exception as exc:
+        logger.warning("author_article: top_lookups failed user=%s: %s", user_id, exc)
+    return out
+
+
 def _is_llm_unavailable(exc: Exception) -> bool:
     msg = str(exc)
     needles = ("LLM配置不完整", "LLM API错误", "Connection", "timeout")
@@ -107,6 +222,33 @@ def _split_title_body(article_text: str) -> tuple[str, str]:
     return (first[:60] if first else "Today's Reading"), text
 
 
+_RATIONALE_MARKER = "---RATIONALE---"
+
+
+def _split_rationale(article_text: str) -> tuple[str, Optional[str]]:
+    """Strip an optional ``---RATIONALE---`` trailer from the article body.
+
+    The writer prompt asks the LLM to append a short Chinese rationale after
+    a literal marker line. We tolerate variants (whitespace, lower-case
+    ``rationale``) and silently drop the trailer when present.
+    """
+    text = (article_text or "")
+    if not text:
+        return text, None
+    needle = _RATIONALE_MARKER
+    idx = text.find(needle)
+    if idx < 0:
+        idx = text.lower().find(needle.lower())
+    if idx < 0:
+        return text.strip(), None
+    body = text[:idx].rstrip()
+    tail = text[idx + len(needle):].strip()
+    rationale = tail.split("\n\n", 1)[0].strip() or None
+    if rationale and len(rationale) > 500:
+        rationale = rationale[:500].rstrip()
+    return body, rationale
+
+
 async def _generate_translation(content: str, words: list[str]) -> str:
     try:
         from services.llm import translate_article
@@ -123,6 +265,7 @@ async def write(
     profile: ProfileSnapshot,
     topic_blacklist: list[str],
     prefer_level: str,
+    stream_cb: Optional[Callable[[str], Awaitable[None]]] = None,
 ) -> ArticleDraft:
     """Compose today's article draft."""
     if not words:
@@ -135,22 +278,39 @@ async def write(
     recent_text = "、".join(recent) if recent else "无"
     word_list = ", ".join(words) if words else "(any common topic words)"
 
-    system = f"""You are a skilled English writer who specializes in writing exam-style compositions.
+    genre, theme = _pick_genre_theme(label, user_id, topic_blacklist, recent)
+    known_pool = await _known_words_pool(user_id, limit=50)
+    top_lookups = await _top_lookups(user_id, limit=5)
+    lapses_5 = list((profile.lapses_top_words or [])[:5])
+    personality = (profile.personality_summary or "").strip()
+
+    safe_pool_text = ", ".join(known_pool) if known_pool else "(无熟词信号 — 自由发挥)"
+    lookups_text = "、".join(top_lookups) if top_lookups else "无"
+    lapses_text = ", ".join(lapses_5) if lapses_5 else "无"
+    personality_text = personality or "未生成"
+
+    system = f"""You are a skilled English writer who tailors short reading passages for a single learner.
 
 CRITICAL RULES:
-1. You MUST write the ENTIRE article in English ONLY.
-2. You are STRICTLY FORBIDDEN from using any Chinese characters or other non-English languages in the article body.
+1. You MUST write the ENTIRE article body in English ONLY.
+2. You are STRICTLY FORBIDDEN from using any Chinese characters or other non-English languages in the article body itself.
 3. VOCABULARY CONSTRAINT (STRICT): {constraint}
 4. You MUST NOT use any word that exceeds the specified level syllabus.
 5. Avoid topics in the user's blacklist.
 6. Do NOT output a title.
 7. Do NOT use markdown formatting such as **bold**, *italic*, or # headings."""
 
-    prompt = f"""Write an English article that incorporates AT LEAST 80% of these target words: {word_list}
+    prompt = f"""Write a personalized English article that incorporates AT LEAST 80% of these target words: {word_list}
 
-Requirements:
-- Genre: {_DEFAULT_GENRE}
-- Theme range: {_DEFAULT_THEME}
+Learner profile:
+- Personality summary (Chinese, may be missing): {personality_text}
+- Recently mistaken words (lapses, prioritize natural reuse): {lapses_text}
+- Recently looked-up phrases (echo at most one if it fits naturally): {lookups_text}
+- Familiar vocabulary the learner already knows (you may freely lean on these as filler): {safe_pool_text}
+
+Article requirements:
+- Genre: {genre}
+- Theme: {theme}
 - Vocabulary level: {label}
 - Word count: between {min_w} and {max_w} words.
 - Topic blacklist (DO NOT WRITE ABOUT): {blacklist_text}
@@ -158,21 +318,45 @@ Requirements:
 - Sentence length should suit the {label} level (shorter for lower levels).
 - The article must read like one unified piece, not a stitched list of sentences.
 
-FORMAT CONSTRAINTS (STRICT):
-- Output ONLY the plain English article body. Do NOT output a title.
-- Do NOT use any markdown formatting such as **bold**, *italic*, # headings, or bullet lists.
-- Do NOT wrap words in asterisks or other markers.
-- The ENTIRE output must be in English ONLY. No Chinese.
-- Output the article content directly. No explanations."""
+OUTPUT FORMAT (STRICT):
+1. First, output the plain English article body. NO title, NO markdown, NO Chinese, NO explanations.
+2. Then, on a new line, output the literal marker `{_RATIONALE_MARKER}`.
+3. After the marker, output a SHORT Chinese rationale (40-80 字, 一两句话) explaining why this article fits this learner today (mention level, theme, and why the target words were chosen). Plain text only, no markdown.
 
-    try:
-        article_text = await chat_completion(system, prompt, temperature=0.7)
-    except Exception as exc:
-        if _is_llm_unavailable(exc):
-            raise RuntimeError(f"LLM_UNAVAILABLE: {exc}") from exc
-        raise
+Example shape:
+<article body in English>
 
-    content = (article_text or "").strip()
+{_RATIONALE_MARKER}
+今天为你挑选的是…，重点复习…，因此…。"""
+
+    if stream_cb is not None:
+        from services.llm import chat_completion_stream
+
+        chunks: list[str] = []
+        try:
+            async for piece in chat_completion_stream(system, prompt, temperature=0.7):
+                chunks.append(piece)
+                try:
+                    await stream_cb(piece)
+                except Exception as cb_exc:
+                    logger.warning("author_article: stream_cb failed: %s", cb_exc)
+                    # Don't abort the LLM call just because the SSE broadcast hiccupped.
+            article_text = "".join(chunks)
+        except Exception as exc:
+            if _is_llm_unavailable(exc):
+                raise RuntimeError(f"LLM_UNAVAILABLE: {exc}") from exc
+            raise
+    else:
+        try:
+            article_text = await chat_completion(system, prompt, temperature=0.7)
+        except Exception as exc:
+            if _is_llm_unavailable(exc):
+                raise RuntimeError(f"LLM_UNAVAILABLE: {exc}") from exc
+            raise
+
+    raw_text = article_text or ""
+    body_text, rationale = _split_rationale(raw_text)
+    content = body_text.strip()
     translation = await _generate_translation(content, words)
 
     # Estimate which target words actually appear (case-insensitive).
@@ -184,11 +368,12 @@ FORMAT CONSTRAINTS (STRICT):
         content=content,
         translation=translation,
         words=covered,
-        genre=_DEFAULT_GENRE,
-        theme=_DEFAULT_THEME,
+        genre=genre,
+        theme=theme,
         word_level=label,
         tts_voice=_DEFAULT_VOICE,
-        raw_response=article_text,
+        raw_response=raw_text,
+        rationale=rationale,
     )
     return draft
 
@@ -259,6 +444,7 @@ FORMAT CONSTRAINTS (STRICT):
         word_level=draft.word_level,
         tts_voice=draft.tts_voice,
         raw_response=new_text,
+        rationale=draft.rationale,
     )
 
 

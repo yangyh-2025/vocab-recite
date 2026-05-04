@@ -42,7 +42,27 @@ def tmp_db(tmp_path):
     db_file = tmp_path / "vocab.db"
     os.makedirs(tmp_path, exist_ok=True)
     _patch_db_path(str(db_file))
+    _reset_module_caches()
     yield str(db_file)
+
+
+def _reset_module_caches() -> None:
+    """Drop in-memory caches that outlive a single test.
+
+    Several agent modules keep TTL caches keyed by user_id / settings key.
+    Tests reuse user_id=1 across throw-away DBs, so without this reset a
+    later test would see a snapshot computed against the previous DB.
+    """
+    try:
+        from services.agent import events_aggregator as _ea
+        asyncio.run(_ea._PROFILE_CACHE.clear())
+    except Exception:
+        pass
+    try:
+        from services.agent import picker_review as _pr
+        asyncio.run(_pr._WEIGHTS_CACHE.clear())
+    except Exception:
+        pass
 
 
 @pytest.fixture

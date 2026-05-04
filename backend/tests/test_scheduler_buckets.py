@@ -200,7 +200,7 @@ def test_dispatch_skips_when_no_registry(initialized_db):
 
 
 def test_archive_tick_noop_off_first_of_month(initialized_db, monkeypatch):
-    """The cron_archive tick must do nothing on day != 1, even if the
+    """The monthly_archive tick must do nothing on day != 1, even if the
     archiver function would otherwise run."""
     async def _check():
         import services.agent.scheduler as sched
@@ -221,7 +221,7 @@ def test_archive_tick_noop_off_first_of_month(initialized_db, monkeypatch):
         monkeypatch.setattr(archiver, "archive_old_events", _fake_archive)
 
         app = _make_app(registry=None)
-        await sched._tick_cron_archive(app)
+        await sched._tick_monthly_archive(app)
         assert called["n"] == 0
 
     run_async(_check())
@@ -246,7 +246,7 @@ def test_archive_tick_fires_on_first_of_month(initialized_db, monkeypatch):
         monkeypatch.setattr(archiver, "archive_old_events", _fake_archive)
 
         app = _make_app(registry=None)
-        await sched._tick_cron_archive(app)
+        await sched._tick_monthly_archive(app)
 
         assert called["n"] == 1
         assert called["days"] == 90

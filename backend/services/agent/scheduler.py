@@ -31,10 +31,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import date, datetime, time as _dt_time, timedelta, timezone
+from datetime import datetime, time as _dt_time, timedelta
 from typing import Optional
 
 from database import get_db
+from services.agent.utils import SHANGHAI_TZ, shanghai_now, today_shanghai_iso
 
 logger = logging.getLogger(__name__)
 
@@ -43,16 +44,10 @@ logger = logging.getLogger(__name__)
 # Time helpers (Asia/Shanghai)
 # ---------------------------------------------------------------------------
 
-try:
-    from zoneinfo import ZoneInfo  # type: ignore
-
-    _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
-except Exception:  # pragma: no cover - fallback when tzdata unavailable
-    _SHANGHAI_TZ = timezone(timedelta(hours=8))
-
-
-def _shanghai_now() -> datetime:
-    return datetime.now(_SHANGHAI_TZ)
+# Module-level aliases so tests can monkey-patch ``_shanghai_now`` to freeze
+# the clock without reaching into ``services.agent.utils``.
+_SHANGHAI_TZ = SHANGHAI_TZ
+_shanghai_now = shanghai_now
 
 
 def _today_iso() -> str:
@@ -62,7 +57,7 @@ def _today_iso() -> str:
 # Tick definitions: (label, hour, minute)
 _TICKS: tuple[tuple[str, int, int], ...] = (
     ("cron_dispatch", 0, 30),
-    ("cron_archive", 3, 0),
+    ("monthly_archive", 3, 0),
     ("cron_retry", 3, 30),
     ("cron_expire", 4, 0),
 )
@@ -199,8 +194,8 @@ async def _run_tick(app, label: str) -> None:
         await _tick_cron_retry(app)
     elif label == "cron_expire":
         await _tick_cron_expire(app)
-    elif label == "cron_archive":
-        await _tick_cron_archive(app)
+    elif label == "monthly_archive":
+        await _tick_monthly_archive(app)
     else:  # pragma: no cover
         logger.warning("agent scheduler unknown tick label=%s", label)
 
@@ -345,8 +340,8 @@ async def _tick_cron_expire(app) -> None:
         logger.exception("agent scheduler expire: UPDATE failed")
 
 
-async def _tick_cron_archive(app) -> None:
-    """03:00 — monthly archival of stale ``user_study_events`` rows.
+async def _tick_monthly_archive(app) -> None:
+    """monthly_archive (fires daily at 03:00) — monthly archival of stale ``user_study_events`` rows.
 
     No-ops on every day except the 1st of the month, so the actual move
     runs roughly 12 times per year. The archiver itself is idempotent —
@@ -360,7 +355,7 @@ async def _tick_cron_archive(app) -> None:
     try:
         moved = await archive_old_events(days=90)
         logger.info(
-            "agent scheduler 03:00 archive moved %d event row(s)", moved
+            "agent scheduler monthly archive moved %d event row(s)", moved
         )
     except Exception:  # pragma: no cover
         logger.exception("agent scheduler archive: archive_old_events failed")

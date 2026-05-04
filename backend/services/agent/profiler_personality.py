@@ -2,10 +2,9 @@
 
 Once-a-week LLM-summarized profile of the user's recent learning behavior.
 
-The summary is cached in ``users.agent_personality_summary`` with a
-sibling timestamp ``users.agent_personality_summary_at``. Both columns are
-created lazily on first call via :func:`database._ensure_column` — this is
-the spec §5 footnote where worker-3 owns the column addition.
+The summary is cached in ``users.agent_personality_summary`` with a sibling
+timestamp ``users.agent_personality_summary_at``. Both columns are created by
+schema migration v13.
 
 If the LLM is not configured (or fails), this returns ``None`` rather than
 crashing — the orchestrator may pass the previous cached summary or none.
@@ -17,20 +16,12 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from database import _ensure_column, get_db
+from database import get_db
 from services.agent.types import ProfileSnapshot
 
 logger = logging.getLogger(__name__)
 
 _CACHE_TTL_DAYS = 7
-
-
-async def _ensure_personality_columns() -> None:
-    """Idempotently add personality summary cache columns to ``users``."""
-    async with get_db() as db:
-        await _ensure_column(db, "users", "agent_personality_summary", "TEXT")
-        await _ensure_column(db, "users", "agent_personality_summary_at", "TIMESTAMP")
-        await db.commit()
 
 
 def _stale(ts_str: Optional[str]) -> bool:
@@ -132,8 +123,6 @@ async def _top_lookups(user_id: int, limit: int = 5) -> list[str]:
 
 async def maybe_run(user_id: int, profile: ProfileSnapshot) -> Optional[str]:
     """Return the personality summary, generating + caching if stale."""
-    await _ensure_personality_columns()
-
     async with get_db() as db:
         async with db.execute(
             "SELECT agent_personality_summary, agent_personality_summary_at "

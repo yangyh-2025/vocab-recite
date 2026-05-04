@@ -21,7 +21,7 @@ DB_PATH = os.path.join(BASE_DIR, "data", "vocab.db")
 AUDIO_DIR = os.path.join(BASE_DIR, "data", "audio")
 AVATAR_DIR = os.path.join(BASE_DIR, "data", "avatars")
 
-CURRENT_SCHEMA_VERSION = 12
+CURRENT_SCHEMA_VERSION = 13
 
 
 async def init_db() -> None:
@@ -95,6 +95,10 @@ async def init_db() -> None:
         if current_version < 12:
             await _migrate_v12_agent_v3(db)
             await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (12,))
+
+        if current_version < 13:
+            await _migrate_v13_agent_v3_optim(db)
+            await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (13,))
 
         await db.commit()
 
@@ -1195,6 +1199,35 @@ async def _migrate_v12_agent_v3(db: aiosqlite.Connection) -> None:
         )
         """
     )
+
+    await db.commit()
+
+
+async def _migrate_v13_agent_v3_optim(db: aiosqlite.Connection) -> None:
+    """Layer 13: Agent V3 optimization additions.
+
+    Adds:
+      - 2 columns on ``users`` for cached personality summaries (previously
+        added at runtime by ``profiler_personality._ensure_personality_columns``).
+      - 4 ``admin.*`` settings rows seeding Phase-3 review-picker weights so
+        ops can tune the scoring blend without a deploy.
+    """
+    # 1. users personality cache columns (idempotent).
+    await _ensure_column(db, "users", "agent_personality_summary", "TEXT")
+    await _ensure_column(db, "users", "agent_personality_summary_at", "TIMESTAMP")
+
+    # 2. Seed Phase-3 picker weight settings (admin namespace).
+    weight_defaults = {
+        "admin.agent_phase3_w_lapses": "0.40",
+        "admin.agent_phase3_w_overdue": "0.30",
+        "admin.agent_phase3_w_rms": "0.20",
+        "admin.agent_phase3_w_rating": "0.10",
+    }
+    for key, value in weight_defaults.items():
+        await db.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
+            (key, value),
+        )
 
     await db.commit()
 

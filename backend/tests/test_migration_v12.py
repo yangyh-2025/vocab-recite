@@ -134,7 +134,7 @@ def test_v12_idempotent(initialized_db):
                 "SELECT MAX(version) AS v FROM schema_version"
             ) as cur:
                 row = await cur.fetchone()
-            assert row["v"] == 12 == CURRENT_SCHEMA_VERSION
+            assert row["v"] == CURRENT_SCHEMA_VERSION
 
             assert await _table_exists(db, "lookup_history")
             assert await _table_exists(db, "user_study_events_archive")

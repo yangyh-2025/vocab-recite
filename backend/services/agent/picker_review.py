@@ -15,24 +15,52 @@ can persist it into ``agent_daily_words.picked_reason``.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from typing import Optional
 
 from database import get_db
 from services.agent.types import ProfileSnapshot, ReviewPick
+from services.agent.utils import TTLCache, today_shanghai_iso as _today_iso
 
 logger = logging.getLogger(__name__)
 
-try:
-    from zoneinfo import ZoneInfo
 
-    _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
-except Exception:  # pragma: no cover
-    _SHANGHAI_TZ = timezone(timedelta(hours=8))
+_WEIGHTS_CACHE: TTLCache[dict[str, float]] = TTLCache(ttl_seconds=300.0, max_size=1)
 
 
-def _today_iso() -> str:
-    return datetime.now(_SHANGHAI_TZ).date().isoformat()
+async def _phase3_weights() -> dict[str, float]:
+    cached = await _WEIGHTS_CACHE.get("w")
+    if cached is not None:
+        return cached
+    defaults = {"lapses": 0.40, "overdue": 0.30, "rms": 0.20, "rating": 0.10}
+    keys = {
+        "lapses": "admin.agent_phase3_w_lapses",
+        "overdue": "admin.agent_phase3_w_overdue",
+        "rms": "admin.agent_phase3_w_rms",
+        "rating": "admin.agent_phase3_w_rating",
+    }
+    out = dict(defaults)
+    try:
+        async with get_db() as db:
+            placeholders = ",".join("?" * len(keys))
+            async with db.execute(
+                f"SELECT key, value FROM settings WHERE key IN ({placeholders})",
+                tuple(keys.values()),
+            ) as cur:
+                rows = await cur.fetchall()
+        by_key = {row["key"]: row["value"] for row in rows}
+        for slot, settings_key in keys.items():
+            v = by_key.get(settings_key)
+            if v is None:
+                continue
+            try:
+                out[slot] = float(v)
+            except (TypeError, ValueError):
+                pass
+    except Exception:
+        logger.exception("picker_review: failed to load Phase-3 weights; using defaults")
+    await _WEIGHTS_CACHE.set("w", out)
+    return out
 
 
 def _days_overdue(next_due_date: Optional[str], today: str) -> int:
@@ -75,31 +103,30 @@ async def _recent_rating_avg(user_id: int, words: list[str]) -> dict[str, float]
     """Return {word: average rating (0..2)} over last 5 ratings per word."""
     if not words:
         return {}
-    out: dict[str, float] = {}
+    placeholders = ",".join("?" * len(words))
+    sql = f"""
+        WITH ranked AS (
+            SELECT
+                word,
+                event_type,
+                ROW_NUMBER() OVER (PARTITION BY word ORDER BY created_at DESC) AS rn
+            FROM user_study_events
+            WHERE user_id = ?
+              AND word IN ({placeholders})
+              AND event_type IN ('rate_0','rate_1','rate_2')
+        )
+        SELECT word, event_type FROM ranked WHERE rn <= 5
+    """
+    out: dict[str, list[int]] = {}
     async with get_db() as db:
-        for w in words:
-            async with db.execute(
-                """
-                SELECT event_type FROM user_study_events
-                WHERE user_id = ?
-                  AND word = ?
-                  AND event_type IN ('rate_0','rate_1','rate_2')
-                ORDER BY created_at DESC
-                LIMIT 5
-                """,
-                (user_id, w),
-            ) as cur:
-                rows = await cur.fetchall()
-            if rows:
-                vals = []
-                for row in rows:
-                    try:
-                        vals.append(int(row["event_type"].split("_", 1)[1]))
-                    except (ValueError, IndexError):
-                        continue
-                if vals:
-                    out[w] = sum(vals) / len(vals)
-    return out
+        async with db.execute(sql, (user_id, *words)) as cur:
+            async for row in cur:
+                try:
+                    bucket = int(row["event_type"].split("_", 1)[1])
+                except (ValueError, IndexError):
+                    continue
+                out.setdefault(row["word"], []).append(bucket)
+    return {w: sum(vals) / len(vals) for w, vals in out.items() if vals}
 
 
 async def pick(user_id: int, profile: ProfileSnapshot, target: int) -> list[ReviewPick]:
@@ -168,6 +195,7 @@ async def pick(user_id: int, profile: ProfileSnapshot, target: int) -> list[Revi
     words = [row["word"] for row in rows]
     last_rms = await _last_response_ms_for_words(user_id, words)
     recent_ratings = await _recent_rating_avg(user_id, words)
+    weights = await _phase3_weights()
 
     scored: list[ReviewPick] = []
     for row in rows:
@@ -188,10 +216,10 @@ async def pick(user_id: int, profile: ProfileSnapshot, target: int) -> list[Revi
             rating_pen = max(0.0, 1.0 - (rating_avg / 2.0))
 
         score = (
-            0.40 * lapses_norm
-            + 0.30 * overdue_norm
-            + 0.20 * rms_norm
-            + 0.10 * rating_pen
+            weights["lapses"] * lapses_norm
+            + weights["overdue"] * overdue_norm
+            + weights["rms"] * rms_norm
+            + weights["rating"] * rating_pen
         )
 
         reason_parts = [f"lapses={lapses}"]

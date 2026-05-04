@@ -18,19 +18,31 @@ from typing import Optional
 
 from database import get_db
 from services.agent.types import ProfileSnapshot
+from services.agent.utils import (
+    SHANGHAI_TZ as _SHANGHAI_TZ,
+    TTLCache,
+    shanghai_now as _now_shanghai,
+)
 
 logger = logging.getLogger(__name__)
 
-try:  # pragma: no cover - zoneinfo always present on supported runtimes
-    from zoneinfo import ZoneInfo
+# In-memory ProfileSnapshot cache. The aggregate runs ~10 SQL queries against
+# user_study_events / user_study_cards / users / agent_daily_runs — for back-
+# to-back orchestrator runs (e.g. during dashboard polling or rapid plan-change
+# triggers) this is wasteful since the underlying signals barely move minute
+# to minute. A 5-minute TTL keeps the data fresh enough while collapsing the
+# common "two runs in a row" case into a single query batch. Callers that
+# need fresh data (e.g. ``priority='instant'`` or ``'plan_change'``) pass
+# ``bypass_cache=True`` to skip the cache.
+_PROFILE_CACHE: TTLCache[ProfileSnapshot] = TTLCache(ttl_seconds=300.0, max_size=512)
 
-    _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
-except Exception:  # pragma: no cover
-    _SHANGHAI_TZ = timezone(timedelta(hours=8))
 
-
-def _now_shanghai() -> datetime:
-    return datetime.now(_SHANGHAI_TZ)
+async def invalidate_cache(user_id: int) -> None:
+    """Drop the cached ProfileSnapshot for ``user_id`` (best-effort)."""
+    try:
+        await _PROFILE_CACHE.invalidate(int(user_id))
+    except Exception:  # pragma: no cover - defence
+        pass
 
 
 def _cutoff_iso(days: int) -> str:
@@ -62,8 +74,17 @@ async def _column_exists(db, table: str, column: str) -> bool:
     return any(row["name"] == column for row in rows)
 
 
-async def aggregate(user_id: int, days: int = 14) -> ProfileSnapshot:
-    """Return a :class:`ProfileSnapshot` for ``user_id`` over the last ``days``."""
+async def aggregate(user_id: int, days: int = 14, *, bypass_cache: bool = False) -> ProfileSnapshot:
+    """Return a :class:`ProfileSnapshot` for ``user_id`` over the last ``days``.
+
+    Cached for 5 minutes per user. Pass ``bypass_cache=True`` to force a fresh
+    aggregation — used by ``priority='instant'`` / ``'plan_change'`` runs where
+    a stale snapshot would defeat the point of the trigger.
+    """
+    if not bypass_cache:
+        cached = await _PROFILE_CACHE.get(int(user_id))
+        if cached is not None:
+            return cached
     cutoff = _cutoff_iso(days)
     snapshot = ProfileSnapshot(user_id=user_id)
 
@@ -294,7 +315,12 @@ async def aggregate(user_id: int, days: int = 14) -> ProfileSnapshot:
                 exc,
             )
 
+    if not bypass_cache:
+        try:
+            await _PROFILE_CACHE.set(int(user_id), snapshot)
+        except Exception:  # pragma: no cover - defence
+            pass
     return snapshot
 
 
-__all__ = ["aggregate"]
+__all__ = ["aggregate", "invalidate_cache"]

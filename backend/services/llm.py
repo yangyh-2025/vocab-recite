@@ -1,9 +1,69 @@
+import asyncio
 import json
 import logging
 import httpx
 from database import get_db
 
 logger = logging.getLogger(__name__)
+
+
+_TRANSIENT_HTTPX_EXC = (
+    httpx.ReadTimeout,
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+    httpx.ReadError,
+    httpx.RemoteProtocolError,
+    httpx.WriteError,
+)
+_TRANSIENT_HTTP_STATUSES = {408, 429}
+_RETRY_DELAYS = (0.5, 1.5, 4.0)
+
+
+def _is_transient_llm_error(exc: BaseException) -> bool:
+    """Return True if the given exception should trigger an LLM retry."""
+    if isinstance(exc, _TRANSIENT_HTTPX_EXC):
+        return True
+    if isinstance(exc, asyncio.TimeoutError):
+        return True
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        return status >= 500 or status in _TRANSIENT_HTTP_STATUSES
+    return False
+
+
+async def _with_retry(coro_factory, *, max_attempts: int = 3, base_delay: float = 0.5):
+    """Run ``coro_factory()`` with exponential backoff on transient failures.
+
+    ``coro_factory`` must be a zero-arg callable returning a fresh awaitable on
+    each invocation (a single coroutine object cannot be awaited twice).
+    """
+    last_exc: BaseException | None = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return await coro_factory()
+        except BaseException as exc:  # noqa: BLE001 - we re-raise non-transient
+            if not _is_transient_llm_error(exc) or attempt >= max_attempts:
+                raise
+            # Compute delay: prefer the canonical sequence with the default
+            # base_delay; otherwise fall back to base_delay * 3**(attempt-1)
+            # capped at 8.0s.
+            if base_delay == 0.5 and attempt - 1 < len(_RETRY_DELAYS):
+                delay = _RETRY_DELAYS[attempt - 1]
+            else:
+                delay = min(base_delay * (3 ** (attempt - 1)), 8.0)
+            logger.warning(
+                "llm: transient retry %d/%d after %s: %s",
+                attempt,
+                max_attempts,
+                exc.__class__.__name__,
+                exc,
+            )
+            last_exc = exc
+            await asyncio.sleep(delay)
+    # Defensive: loop should always either return or re-raise above.
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("_with_retry exited without result")
 
 
 async def get_llm_config():
@@ -45,15 +105,21 @@ async def chat_completion(system_prompt: str, user_prompt: str, temperature: flo
 
     logger.debug(f"LLM request payload: {json.dumps(payload, ensure_ascii=False)}")
 
-    async with httpx.AsyncClient(timeout=120.0) as client:
-        response = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
-        try:
-            response.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            logger.error(f"LLM API error: status={exc.response.status_code}, body={exc.response.text}")
-            raise RuntimeError(f"LLM API错误 ({exc.response.status_code}): {exc.response.text}") from exc
-        data = response.json()
-        return data["choices"][0]["message"]["content"]
+    async def _attempt() -> str:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            response = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
+            try:
+                response.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                # Retry on 5xx / 408 / 429; permanently fail otherwise.
+                if _is_transient_llm_error(exc):
+                    raise
+                logger.error(f"LLM API error: status={exc.response.status_code}, body={exc.response.text}")
+                raise RuntimeError(f"LLM API错误 ({exc.response.status_code}): {exc.response.text}") from exc
+            data = response.json()
+            return data["choices"][0]["message"]["content"]
+
+    return await _with_retry(_attempt)
 
 
 async def chat_completion_stream(system_prompt: str, user_prompt: str, temperature: float = 0.7):
@@ -81,16 +147,63 @@ async def chat_completion_stream(system_prompt: str, user_prompt: str, temperatu
 
     logger.debug(f"LLM stream request payload: {json.dumps(payload, ensure_ascii=False)}")
 
-    async with httpx.AsyncClient(timeout=120.0) as client:
-        async with client.stream("POST", f"{base_url}/chat/completions", headers=headers, json=payload) as response:
+    # Retry only the connection-establishment phase (open stream + verify
+    # status). Once tokens start flowing, mid-stream errors propagate as-is.
+    max_attempts = 3
+    for attempt in range(1, max_attempts + 1):
+        client = httpx.AsyncClient(timeout=120.0)
+        stream_cm = client.stream("POST", f"{base_url}/chat/completions", headers=headers, json=payload)
+        try:
+            response = await stream_cm.__aenter__()
             try:
                 response.raise_for_status()
             except httpx.HTTPStatusError as exc:
+                if _is_transient_llm_error(exc) and attempt < max_attempts:
+                    await stream_cm.__aexit__(type(exc), exc, exc.__traceback__)
+                    await client.aclose()
+                    if attempt == 1:
+                        delay = _RETRY_DELAYS[0]
+                    elif attempt == 2:
+                        delay = _RETRY_DELAYS[1]
+                    else:
+                        delay = _RETRY_DELAYS[2]
+                    logger.warning(
+                        "llm: transient retry %d/%d after %s: %s",
+                        attempt,
+                        max_attempts,
+                        exc.__class__.__name__,
+                        exc,
+                    )
+                    await asyncio.sleep(delay)
+                    continue
                 body = await exc.response.aread()
                 body_text = body.decode("utf-8", errors="replace")
                 logger.error(f"LLM stream API error: status={exc.response.status_code}, body={body_text}")
+                await stream_cm.__aexit__(type(exc), exc, exc.__traceback__)
+                await client.aclose()
                 raise RuntimeError(f"LLM API错误 ({exc.response.status_code}): {body_text}") from exc
+        except BaseException as exc:
+            # Connection-level transient errors: close and retry.
+            try:
+                await stream_cm.__aexit__(type(exc), exc, exc.__traceback__)
+            except BaseException:
+                pass
+            await client.aclose()
+            if _is_transient_llm_error(exc) and attempt < max_attempts:
+                delay = _RETRY_DELAYS[attempt - 1]
+                logger.warning(
+                    "llm: transient retry %d/%d after %s: %s",
+                    attempt,
+                    max_attempts,
+                    exc.__class__.__name__,
+                    exc,
+                )
+                await asyncio.sleep(delay)
+                continue
+            raise
 
+        # Stream is open and status is OK — drain tokens without retry.
+        try:
             async for line in response.aiter_lines():
                 if not line.startswith("data: "):
                     continue
@@ -105,6 +218,13 @@ async def chat_completion_stream(system_prompt: str, user_prompt: str, temperatu
                         yield content
                 except (json.JSONDecodeError, KeyError, IndexError):
                     continue
+        finally:
+            try:
+                await stream_cm.__aexit__(None, None, None)
+            except BaseException:
+                pass
+            await client.aclose()
+        return
 
 
 LEVEL_CONSTRAINTS = {

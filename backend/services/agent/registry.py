@@ -627,17 +627,7 @@ class AgentJobRegistry:
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _today_shanghai_iso() -> str:
-    """Today's date in Asia/Shanghai. Local helper to avoid pulling tasks.py."""
-    from datetime import datetime, timedelta, timezone
-
-    try:
-        from zoneinfo import ZoneInfo  # type: ignore
-
-        tz = ZoneInfo("Asia/Shanghai")
-    except Exception:  # pragma: no cover - tzdata missing
-        tz = timezone(timedelta(hours=8))
-    return datetime.now(tz).date().isoformat()
+from services.agent.utils import today_shanghai_iso as _today_shanghai_iso  # noqa: E402
 
 
 __all__ = ["AgentJobRegistry", "GLOBAL_CONCURRENCY"]

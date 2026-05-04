@@ -127,6 +127,7 @@ class ArticleDraft:
     tts_voice: Optional[str] = None
     llm_tokens: int = 0   # tokens billed for this draft
     raw_response: Optional[str] = None  # opaque payload for debugging
+    rationale: Optional[str] = None     # 1-2 sentence Chinese rationale (LLM-authored when available)
 
 
 # ---------------------------------------------------------------------------

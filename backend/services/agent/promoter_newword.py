@@ -8,23 +8,12 @@ words have already been activated today.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
 
 from database import get_db
 from services.agent.types import NewWordPick, ProfileSnapshot
+from services.agent.utils import today_shanghai_iso as _today_iso
 
 logger = logging.getLogger(__name__)
-
-try:
-    from zoneinfo import ZoneInfo
-
-    _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
-except Exception:  # pragma: no cover
-    _SHANGHAI_TZ = timezone(timedelta(hours=8))
-
-
-def _today_iso() -> str:
-    return datetime.now(_SHANGHAI_TZ).date().isoformat()
 
 
 async def promote(user_id: int, profile: ProfileSnapshot, target: int) -> list[NewWordPick]:

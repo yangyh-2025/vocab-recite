@@ -32,7 +32,8 @@ import asyncio
 import json
 import logging
 import time
-from typing import Optional, TYPE_CHECKING
+from contextlib import asynccontextmanager
+from typing import AsyncIterator, Optional, TYPE_CHECKING
 
 import aiosqlite
 
@@ -81,10 +82,7 @@ async def run(registry: "AgentJobRegistry", job: AgentJob) -> None:
     job.status = "preparing"
     await _update_run(job, status="preparing")
     await _persist_run_metadata(job)
-    registry.broadcast(
-        job.user_id,
-        _evt(job, "progress", {"job_id": job.job_id, "stage": "preparing"}),
-    )
+    _broadcast_progress(registry, job, "preparing")
 
     # 1. Budget preflight ----------------------------------------------------
     if _cancelled(job):
@@ -222,10 +220,7 @@ async def run(registry: "AgentJobRegistry", job: AgentJob) -> None:
         p.word for p in new_picks
     ]
 
-    registry.broadcast(
-        job.user_id,
-        _evt(job, "progress", {"job_id": job.job_id, "stage": "authoring"}),
-    )
+    _broadcast_progress(registry, job, "authoring")
     draft, lint_report, used_fallback = await _author_and_lint(
         job, profile, target_words, registry
     )
@@ -259,10 +254,7 @@ async def run(registry: "AgentJobRegistry", job: AgentJob) -> None:
         return
 
     # 8. Persist article row + broadcast 'article_ready' -------------------
-    registry.broadcast(
-        job.user_id,
-        _evt(job, "progress", {"job_id": job.job_id, "stage": "persisting"}),
-    )
+    _broadcast_progress(registry, job, "persisting")
     try:
         article_id = await _persist_article(job, draft, used_fallback)
     except Exception as exc:  # pragma: no cover
@@ -307,10 +299,7 @@ async def run(registry: "AgentJobRegistry", job: AgentJob) -> None:
     # 9. TTS warmer (best-effort) ------------------------------------------
     if _cancelled(job):
         return
-    registry.broadcast(
-        job.user_id,
-        _evt(job, "progress", {"job_id": job.job_id, "stage": "tts"}),
-    )
+    _broadcast_progress(registry, job, "tts")
     tts_chars = await _safe_optional(job, _stage_warm_tts, job, draft, article_id)
     if tts_chars is None:
         # TTS failed — degrade=2 (text-only). We still finish the job.
@@ -389,7 +378,12 @@ async def _stage_budget_preflight(job: AgentJob) -> BudgetVerdict:
 async def _stage_aggregate_events(job: AgentJob) -> ProfileSnapshot:
     from services.agent import events_aggregator  # lazy
 
-    return await events_aggregator.aggregate(job.user_id)
+    # Instant / plan-change runs must skip the per-user 5-minute snapshot
+    # cache — otherwise the trigger that prompted the rerun would observe a
+    # stale profile. Cron / regular runs benefit from the cache to collapse
+    # back-to-back aggregates into a single SQL batch.
+    bypass = job.priority in ("instant", "plan_change")
+    return await events_aggregator.aggregate(job.user_id, bypass_cache=bypass)
 
 
 async def _stage_pick_review(
@@ -417,7 +411,10 @@ async def _stage_personality(
 
 
 async def _stage_author(
-    job: AgentJob, profile: ProfileSnapshot, words: list[str]
+    job: AgentJob,
+    profile: ProfileSnapshot,
+    words: list[str],
+    stream_cb=None,
 ) -> ArticleDraft:
     from services.agent import author_article  # lazy
 
@@ -427,6 +424,7 @@ async def _stage_author(
         profile,
         topic_blacklist=list(profile.topic_blacklist or []),
         prefer_level=(profile.prefer_level or "B1"),
+        stream_cb=stream_cb,
     )
 
 
@@ -486,15 +484,23 @@ async def _author_and_lint(
       4. LintGuard.check     → if ok, return (draft, ok, False)
       5. else degrade=1 fallback to yesterday's article
     """
-    draft = await _safe(job, _stage_author, job, profile, target_words)
+    if registry is not None:
+        async def _on_chunk(text: str) -> None:
+            try:
+                registry.broadcast(
+                    job.user_id,
+                    _evt(job, "article_chunk", {"chunk": text}),
+                )
+            except Exception as cb_exc:
+                logger.warning("article_chunk broadcast failed: %s", cb_exc)
+    else:
+        _on_chunk = None
+
+    draft = await _safe(job, _stage_author, job, profile, target_words, _on_chunk)
     lint_report: Optional[LintReport] = None
 
     if draft is not None:
-        if registry is not None:
-            registry.broadcast(
-                job.user_id,
-                _evt(job, "progress", {"job_id": job.job_id, "stage": "linting"}),
-            )
+        _broadcast_progress(registry, job, "linting")
         lint_report = await _safe(job, _stage_lint, job, draft, target_words)
         if lint_report is not None and lint_report.ok:
             return draft, lint_report, False
@@ -502,30 +508,14 @@ async def _author_and_lint(
         # First lint failed → rewrite once.
         if lint_report is not None and not lint_report.ok:
             issue_msgs = [i.message for i in lint_report.issues]
-            if registry is not None:
-                registry.broadcast(
-                    job.user_id,
-                    _evt(
-                        job,
-                        "progress",
-                        {"job_id": job.job_id, "stage": "rewriting"},
-                    ),
-                )
+            _broadcast_progress(registry, job, "rewriting")
             try:
                 draft2 = await _safe(job, _stage_rewrite, job, draft, issue_msgs)
             except Exception:  # pragma: no cover
                 draft2 = None
             if draft2 is not None:
                 draft = draft2
-                if registry is not None:
-                    registry.broadcast(
-                        job.user_id,
-                        _evt(
-                            job,
-                            "progress",
-                            {"job_id": job.job_id, "stage": "linting"},
-                        ),
-                    )
+                _broadcast_progress(registry, job, "linting")
                 lint2 = await _safe(job, _stage_lint, job, draft, target_words)
                 if lint2 is not None and lint2.ok:
                     return draft, lint2, False
@@ -995,6 +985,41 @@ def _evt(job: AgentJob, ev_type: str, data: dict) -> dict:
         "plan_date": job.plan_date,
         "data": data,
     }
+
+
+def _broadcast_progress(
+    registry: Optional["AgentJobRegistry"], job: AgentJob, stage: str
+) -> None:
+    """Fire a single ``progress`` event for ``stage``. Best-effort.
+
+    Centralises the previously-scattered progress-broadcast pattern so the
+    pipeline only carries one shape of "stage X is starting" message and a
+    single guard against missing ``registry`` / broadcast crashes.
+    """
+    if registry is None:
+        return
+    try:
+        registry.broadcast(
+            job.user_id,
+            _evt(job, "progress", {"job_id": job.job_id, "stage": stage}),
+        )
+    except Exception as exc:  # pragma: no cover - defence
+        logger.warning("progress broadcast failed stage=%s: %s", stage, exc)
+
+
+@asynccontextmanager
+async def _stage_progress(
+    registry: Optional["AgentJobRegistry"], job: AgentJob, stage: str
+) -> AsyncIterator[None]:
+    """Async ``with`` wrapper that emits one progress event on entry.
+
+    The body runs inside the ``with`` block; exceptions propagate normally so
+    the existing ``_safe`` / ``_safe_optional`` plumbing handles them. Future
+    additions (e.g. stage timing telemetry) plug in here without touching
+    every call site.
+    """
+    _broadcast_progress(registry, job, stage)
+    yield
 
 
 def _split_targets(words_per_day: int) -> tuple[int, int]:
