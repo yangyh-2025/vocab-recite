@@ -209,6 +209,7 @@ export default function StudyArticleToday() {
   const today = useTodayStream()
   const lastRunIdRef = useRef<number | null>(null)
   const prevAudioReadyRef = useRef(false)
+  const prevArticleReadyRef = useRef(false)
 
   const fetchArticle = useCallback(async () => {
     setLoading(true)
@@ -268,6 +269,18 @@ export default function StudyArticleToday() {
     }
     lastRunIdRef.current = runId
   }, [today.run?.id, fetchArticle])
+
+  // Refetch when the SSE pipeline reports the article is ready. This catches
+  // the "regenerate" case where the old article was cleared and we need to
+  // pull the new draft once it lands.
+  useEffect(() => {
+    if (!article) return
+    const becameReady = today.articleReady && !prevArticleReadyRef.current
+    prevArticleReadyRef.current = today.articleReady
+    if (becameReady) {
+      void fetchArticle()
+    }
+  }, [today.articleReady, article, fetchArticle])
 
   // selection -> lookup
   useEffect(() => {
@@ -445,7 +458,11 @@ export default function StudyArticleToday() {
     try {
       await todayApi.regenerate()
       message.success('正在重新生成文章…')
-      await fetchArticle()
+      // Clear local article so the UI switches to "generating" immediately
+      // instead of showing stale content while the orchestrator works.
+      setArticle(null)
+      setThumb(null)
+      prevArticleReadyRef.current = false
     } catch (err: unknown) {
       const status =
         typeof err === 'object' && err !== null && 'response' in err

@@ -479,6 +479,10 @@ async def get_today_article(
         raise HTTPException(status_code=404, detail="今日文章尚未就绪")
 
     article = dict(row)
+    # Article body was cleared by regenerate — treat as not-ready until the
+    # orchestrator finishes writing the new draft.
+    if not article.get("title") and not article.get("content"):
+        raise HTTPException(status_code=404, detail="今日文章正在重新生成中")
     try:
         article["words"] = json.loads(article.get("words") or "[]")
     except (json.JSONDecodeError, TypeError):
@@ -663,21 +667,33 @@ async def regenerate_today(
                 raise HTTPException(status_code=402, detail="积分不足 (需要 100)")
             raise HTTPException(status_code=400, detail=msg)
 
-    # Best-effort: bump regenerated_count immediately so admins can see demand
-    # even before the new run lands.
+    # Best-effort: bump regenerated_count and clear stale article body so the
+    # frontend won't show the old text while the new article is generating.
     try:
         async with get_db() as db:
             await db.execute(
                 """
                 UPDATE daily_agent_articles
-                SET regenerated_count = COALESCE(regenerated_count, 0) + 1
+                SET regenerated_count = COALESCE(regenerated_count, 0) + 1,
+                    title = '',
+                    content = '',
+                    translation = '',
+                    words = '[]',
+                    genre = '',
+                    theme = '',
+                    word_level = '',
+                    tts_voice = NULL,
+                    audio_path = NULL,
+                    audio_pending = 1,
+                    thumb_up = NULL,
+                    feedback_text = NULL
                 WHERE user_id = ? AND plan_date = ?
                 """,
                 (user_id, today),
             )
             await db.commit()
     except Exception as exc:
-        logger.debug("regenerated_count bump failed: %s", exc)
+        logger.debug("regenerated_count bump + clear article failed: %s", exc)
 
     try:
         job = await enqueue(
