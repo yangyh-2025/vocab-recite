@@ -55,7 +55,10 @@ export const articleApi = {
 }
 
 export const lookupApi = {
-  lookup: (phrase: string) => api.post('/lookup', { phrase }),
+  lookup: (phrase: string) =>
+    api.post<LookupResponseExtras & Record<string, unknown>>('/lookup', {
+      phrase,
+    }),
   // Deprecated: HTML <audio> elements built from these URLs do NOT carry the
   // axios Authorization header, which makes the request fall into the guest
   // quota path and produces 429s for logged-in users. Prefer fetchAudioBlob /
@@ -74,6 +77,13 @@ export const lookupApi = {
       params: { text },
       responseType: 'blob',
     }),
+}
+
+// Extra fields the backend attaches to a /lookup response on top of the
+// LookupResult payload. ``in_user_book`` is sent only when the request is
+// authenticated; it is ``undefined`` for guests and older backends.
+export interface LookupResponseExtras {
+  in_user_book?: boolean
 }
 
 export const settingsApi = {
@@ -128,6 +138,23 @@ export const studyApi = {
   batchReset: (wordIds: number[]) =>
     api.post('/study/cards/batch-reset', { word_ids: wordIds }),
   getProgress: () => api.get('/study/progress'),
+}
+
+export const todayApi = {
+  state: () => api.get('/study/today/state'),
+  prepare: () => api.post('/study/today/prepare'),
+  words: () => api.get('/study/today/words'),
+  article: () => api.get('/study/today/article'),
+  feedback: (body: { thumb_up: 0 | 1; text?: string }) =>
+    api.post('/study/today/feedback', body),
+  regenerate: () => api.post('/study/today/regenerate'),
+  event: (body: {
+    word?: string
+    event_type: string
+    response_ms?: number
+    payload?: unknown
+  }) => api.post('/study/event', body),
+  audioUrl: () => `/api/study/today/article/audio`,
 }
 
 export const adminWordBookApi = {

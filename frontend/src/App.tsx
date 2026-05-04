@@ -25,6 +25,7 @@ import History from './pages/History'
 import DictionaryPage from './pages/DictionaryPage'
 import StudyPage from './pages/StudyPage'
 import StudySession from './pages/StudySession'
+import StudyArticleToday from './pages/StudyArticleToday'
 import Login from './pages/Login'
 import Register from './pages/Register'
 import ForgotPassword from './pages/ForgotPassword'
@@ -285,6 +286,7 @@ function App() {
                 <Route path="/" element={<Navigate to="/study" replace />} />
                 <Route path="/study" element={<StudyPage />} />
                 <Route path="/study/session" element={<StudySession />} />
+                <Route path="/study/article/today" element={<StudyArticleToday />} />
                 <Route path="/words" element={<Home />} />
                 <Route path="/history" element={<History />} />
                 <Route path="/article/:id" element={<ArticleView />} />

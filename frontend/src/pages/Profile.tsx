@@ -31,7 +31,7 @@ import { useAuth } from '../contexts/AuthContext'
 import { useTheme } from '../contexts/ThemeContext'
 import SegmentedControl from '../components/SegmentedControl'
 import type { SegmentedItem } from '../components/SegmentedControl'
-import { studyApi } from '../services/api'
+import { studyApi, todayApi } from '../services/api'
 import type { StudyPlan, StudyProgress, WordBook } from '../types'
 
 const THEME_ITEMS: SegmentedItem[] = [
@@ -228,6 +228,9 @@ export default function Profile() {
         onAbandon={handleAbandon}
         onRefresh={refreshProgress}
       />
+
+      {/* Study preferences (AI agent) */}
+      <StudyPreferencesCard user={user} onSaved={() => auth.refresh()} />
 
       {/* Profile form */}
       <Card title={<span className="text-base font-semibold">个人资料</span>} style={{ borderRadius: 20 }}>
@@ -732,5 +735,152 @@ function StatCell({ label, value }: { label: string; value: number }) {
       <div className="text-lg font-semibold text-[var(--apple-text)]">{value}</div>
       <div className="mt-0.5 text-xs text-[var(--apple-text-secondary)]">{label}</div>
     </div>
+  )
+}
+
+// ===================== Study preferences (AI agent) =====================
+
+const PREFER_LEVEL_OPTIONS = [
+  { label: '自动判断', value: '' },
+  { label: 'A2 · 入门', value: 'A2' },
+  { label: 'B1 · 进阶', value: 'B1' },
+  { label: 'B2 · 高阶', value: 'B2' },
+  { label: 'C1 · 流利', value: 'C1' },
+  { label: 'C2 · 母语级', value: 'C2' },
+]
+
+const TOPIC_OPTIONS = [
+  { label: '政治', value: 'politics' },
+  { label: '体育', value: 'sports' },
+  { label: '娱乐', value: 'entertainment' },
+  { label: '科技', value: 'tech' },
+  { label: '商业', value: 'business' },
+  { label: '历史', value: 'history' },
+  { label: '自然', value: 'nature' },
+  { label: '艺术', value: 'art' },
+  { label: '宗教', value: 'religion' },
+  { label: '军事', value: 'military' },
+]
+
+function parseTopicBlacklist(raw?: string | null): string[] {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function StudyPreferencesCard({
+  user,
+  onSaved,
+}: {
+  user: UserSelf
+  onSaved: () => Promise<void> | void
+}) {
+  const [level, setLevel] = useState<string>(user.agent_prefer_level || '')
+  const [blacklist, setBlacklist] = useState<string[]>(
+    parseTopicBlacklist(user.agent_topic_blacklist),
+  )
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    setLevel(user.agent_prefer_level || '')
+    setBlacklist(parseTopicBlacklist(user.agent_topic_blacklist))
+  }, [user.agent_prefer_level, user.agent_topic_blacklist])
+
+  const toggleTopic = (value: string) => {
+    setBlacklist((prev) =>
+      prev.includes(value) ? prev.filter((t) => t !== value) : [...prev, value],
+    )
+  }
+
+  const handleSave = async () => {
+    setSaving(true)
+    try {
+      await api.put<UserSelf>('/api/profile/me', {
+        agent_prefer_level: level || null,
+        agent_topic_blacklist: blacklist.length ? JSON.stringify(blacklist) : null,
+      })
+      message.success('已保存学习偏好，正在重新规划今日学习包…')
+      try {
+        await todayApi.prepare()
+      } catch {
+        /* surfaced via stream */
+      }
+      await onSaved()
+    } catch (err: any) {
+      message.error(err?.response?.data?.detail || err?.message || '保存失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Card
+      title={
+        <span className="text-base font-semibold">学习偏好</span>
+      }
+      extra={
+        <span className="text-xs text-[var(--apple-text-secondary)]">AI 每日学习包</span>
+      }
+      style={{ borderRadius: 20 }}
+    >
+      <div className="space-y-5">
+        <div>
+          <div className="mb-2 text-sm font-medium text-[var(--apple-text)]">
+            学习水平偏好
+          </div>
+          <div className="text-xs text-[var(--apple-text-secondary)]">
+            选择后 AI 会按该 CEFR 等级生成文章；不选则根据你的历史表现自动判断。
+          </div>
+          <div className="mt-3">
+            <Select
+              className="w-full"
+              value={level}
+              onChange={(v) => setLevel(v)}
+              options={PREFER_LEVEL_OPTIONS}
+              placeholder="自动判断"
+              allowClear
+            />
+          </div>
+        </div>
+
+        <div>
+          <div className="mb-2 text-sm font-medium text-[var(--apple-text)]">
+            不希望出现的话题
+          </div>
+          <div className="text-xs text-[var(--apple-text-secondary)]">
+            勾选不感兴趣的题材，今日学习包将自动跳过相关内容。
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {TOPIC_OPTIONS.map((opt) => {
+              const active = blacklist.includes(opt.value)
+              return (
+                <button
+                  type="button"
+                  key={opt.value}
+                  onClick={() => toggleTopic(opt.value)}
+                  className={`rounded-full border px-3.5 py-1.5 text-sm transition-colors ${
+                    active
+                      ? 'border-[var(--apple-blue)] bg-[rgba(0,122,255,0.08)] text-[var(--apple-blue)]'
+                      : 'border-[var(--apple-border)] bg-transparent text-[var(--apple-text-secondary)] hover:border-[var(--apple-text-secondary)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end pt-1">
+          <Button type="primary" onClick={handleSave} loading={saving}>
+            保存偏好
+          </Button>
+        </div>
+      </div>
+    </Card>
   )
 }

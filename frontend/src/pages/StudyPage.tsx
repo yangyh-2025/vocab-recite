@@ -1,8 +1,26 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button, InputNumber, Modal, Popconfirm, Progress, Spin, message } from 'antd'
-import { PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons'
-import { studyApi } from '../services/api'
+import {
+  Alert,
+  Button,
+  InputNumber,
+  Modal,
+  Popconfirm,
+  Progress,
+  Spin,
+  Tooltip,
+  message,
+} from 'antd'
+import {
+  BookOutlined,
+  ReadOutlined,
+  ReloadOutlined,
+  SoundOutlined,
+  SwapOutlined,
+} from '@ant-design/icons'
+import { studyApi, todayApi } from '../services/api'
+import { useAuth } from '../contexts/AuthContext'
+import { useTodayStream } from '../hooks/useTodayStream'
 import type { StudyPlan, StudyQueue, WordBook } from '../types'
 
 interface PlanSetupState {
@@ -18,6 +36,7 @@ const MIN_WORDS_PER_DAY = 20
 
 export default function StudyPage() {
   const navigate = useNavigate()
+  const { user } = useAuth()
   const [loading, setLoading] = useState(true)
   const [books, setBooks] = useState<WordBook[]>([])
   const [plan, setPlan] = useState<StudyPlan | null>(null)
@@ -29,6 +48,9 @@ export default function StudyPage() {
     wordsPerDay: DEFAULT_WORDS_PER_DAY,
   })
   const [creating, setCreating] = useState(false)
+
+  const today = useTodayStream()
+  const [autoPrepared, setAutoPrepared] = useState(false)
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -50,8 +72,20 @@ export default function StudyPage() {
   }, [])
 
   useEffect(() => {
-    refresh()
+    void refresh()
   }, [refresh])
+
+  // Auto-trigger prepare if plan exists but no run row.
+  useEffect(() => {
+    if (autoPrepared) return
+    if (today.loading) return
+    if (!plan) return
+    if (today.run) return
+    setAutoPrepared(true)
+    void todayApi.prepare().catch(() => {
+      /* surfaced via stream */
+    })
+  }, [plan, today.loading, today.run, autoPrepared])
 
   const recommendedDays = (book: WordBook, perDay: number): number => {
     if (!book.word_count) return DEFAULT_TOTAL_DAYS
@@ -105,9 +139,17 @@ export default function StudyPage() {
     }
   }
 
-  const startSession = () => {
-    navigate('/study/session')
-  }
+  const startSession = () => navigate('/study/session')
+  const startReading = () => navigate('/study/article/today')
+
+  const handleRegenerate = useCallback(async () => {
+    try {
+      await todayApi.regenerate()
+      message.success('正在重新生成文章…')
+    } catch {
+      message.error('换篇失败')
+    }
+  }, [])
 
   if (loading) {
     return (
@@ -117,12 +159,23 @@ export default function StudyPage() {
     )
   }
 
-  // Plan dashboard
+  // ============ Plan exists -> 今日学习包 ============
   if (plan && queue) {
-    const target = queue.target_today || plan.words_per_day
-    const done = queue.completed_today || 0
-    const percent = target > 0 ? Math.min(100, Math.round((done / target) * 100)) : 0
-    const totalToday = queue.review_cards.length + queue.new_cards.length
+    const queueTotal = queue.review_cards.length + queue.new_cards.length
+    const localTarget = queue.target_today || plan.words_per_day
+    const localDone = queue.completed_today || 0
+
+    // Use stream/run progress when available, fall back to local queue
+    const wordsCompleted =
+      today.run?.words_completed != null ? today.run.words_completed : localDone
+    const wordsTotal =
+      today.run?.words_total != null && today.run.words_total > 0
+        ? today.run.words_total
+        : localTarget
+    const percent =
+      wordsTotal > 0 ? Math.min(100, Math.round((wordsCompleted / wordsTotal) * 100)) : 0
+    const isFinished = wordsCompleted >= wordsTotal && queueTotal === 0
+
     const startDate = plan.start_date
     const dayIndex = Math.max(
       1,
@@ -130,21 +183,28 @@ export default function StudyPage() {
         (Date.now() - new Date(startDate + 'T00:00:00').getTime()) / 86400000,
       ) + 1,
     )
-    const isFinished = done >= target && totalToday === 0
+
+    const isMember = !!user?.is_member
+    const wordsReady = today.wordsReady
+    const articleReady = today.articleReady
+    const audioReady = today.audioReady
+    const articleClickable = articleReady && isMember
 
     return (
       <div className="page-fade-in mx-auto max-w-3xl space-y-4">
+        {/* Header card */}
         <div className="rounded-2xl bg-[var(--apple-card-bg)] p-5 shadow-[var(--apple-shadow-md)] md:p-6">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <div className="text-xs font-semibold uppercase tracking-widest text-[var(--apple-text-secondary)]">
-                当前词书
+                今日学习包
               </div>
               <h2 className="mt-1 text-[22px] font-semibold tracking-tight text-[var(--apple-text)] md:text-[26px]">
                 {plan.book_name}
               </h2>
               <div className="mt-1 text-sm text-[var(--apple-text-secondary)]">
-                第 {Math.min(dayIndex, plan.total_days)} / {plan.total_days} 天 · 每日 {plan.words_per_day} 词
+                第 {Math.min(dayIndex, plan.total_days)} / {plan.total_days} 天 · 每日{' '}
+                {plan.words_per_day} 词
               </div>
             </div>
             <Popconfirm title="放弃当前计划？" onConfirm={handleAbandon}>
@@ -154,33 +214,148 @@ export default function StudyPage() {
             </Popconfirm>
           </div>
 
+          {/* Top progress */}
           <div className="mt-4">
+            <div className="mb-1.5 flex justify-between text-xs text-[var(--apple-text-secondary)]">
+              <span>今日进度</span>
+              <span>
+                {wordsCompleted} / {wordsTotal}
+              </span>
+            </div>
             <Progress
               percent={percent}
+              showInfo={false}
               strokeColor="var(--apple-blue)"
               trailColor="var(--apple-border)"
             />
-            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-[var(--apple-text-secondary)]">
-              <span>今日已完成：{done} / {target}</span>
-              <span>待复习：{queue.review_cards.length}</span>
-              <span>待新学：{queue.new_cards.length}</span>
-            </div>
           </div>
 
-          <div className="mt-5 flex flex-wrap gap-3">
+          {/* Status alerts */}
+          {today.error && (
+            <Alert
+              type="error"
+              showIcon
+              className="mt-4 rounded-xl"
+              message="今日学习包生成失败"
+              description={today.error}
+              action={
+                <Button size="small" onClick={today.refresh}>
+                  重试
+                </Button>
+              }
+            />
+          )}
+          {today.blocked && (
+            <Alert
+              type="warning"
+              showIcon
+              className="mt-4 rounded-xl"
+              message="今日额度已用尽"
+              description={today.blockReason || '系统将在明日凌晨自动恢复，敬请期待。'}
+            />
+          )}
+          {today.run?.degraded === 1 && (
+            <Alert
+              type="info"
+              showIcon
+              className="mt-4 rounded-xl"
+              message="今日文章为复读版本"
+              description="生成失败，已为你安排昨日文章再读一遍。"
+            />
+          )}
+          {today.run?.degraded === 3 && (
+            <Alert
+              type="info"
+              showIcon
+              className="mt-4 rounded-xl"
+              message="今日仅推送单词"
+              description="文章稍后补发，请先开始背词。"
+            />
+          )}
+
+          {/* Two big buttons */}
+          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Button
               type="primary"
               size="large"
-              icon={<PlayCircleOutlined />}
+              icon={<BookOutlined />}
               onClick={startSession}
-              disabled={totalToday === 0}
-              className="rounded-xl"
+              disabled={!wordsReady && queueTotal === 0}
+              className="!h-14 w-full rounded-xl text-base font-semibold"
             >
-              {isFinished ? '今日已完成' : totalToday === 0 ? '暂无待学单词' : '开始学习'}
+              {isFinished ? '今日已完成' : '开始背词'}
             </Button>
-            <Button size="large" icon={<ReloadOutlined />} onClick={refresh} className="rounded-xl">
+
+            {articleClickable ? (
+              <Button
+                size="large"
+                icon={<ReadOutlined />}
+                onClick={startReading}
+                className="!h-14 w-full rounded-xl border-[var(--apple-blue)] text-base font-semibold !text-[var(--apple-blue)]"
+              >
+                开始阅读
+              </Button>
+            ) : (
+              <Tooltip
+                title={
+                  !isMember
+                    ? 'PRO 解锁文章阅读'
+                    : !articleReady
+                    ? '文章生成中，稍候再来'
+                    : ''
+                }
+              >
+                <Button
+                  size="large"
+                  icon={<ReadOutlined />}
+                  disabled
+                  className="!h-14 w-full rounded-xl text-base font-semibold"
+                >
+                  开始阅读
+                </Button>
+              </Tooltip>
+            )}
+          </div>
+
+          {/* Ready-flag chip strip */}
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <ReadyChip icon={<BookOutlined />} label="词" ready={wordsReady} />
+            <ReadyChip icon={<ReadOutlined />} label="文" ready={articleReady} />
+            <ReadyChip icon={<SoundOutlined />} label="音" ready={audioReady} />
+
+            {/* PRO 换一篇 */}
+            {isMember && articleReady && (
+              <Button
+                type="text"
+                size="small"
+                icon={<SwapOutlined />}
+                onClick={handleRegenerate}
+                className="ml-auto rounded-lg text-[var(--apple-text-secondary)] hover:!text-[var(--apple-blue)]"
+              >
+                换一篇
+              </Button>
+            )}
+            <Button
+              type="text"
+              size="small"
+              icon={<ReloadOutlined />}
+              onClick={() => {
+                void refresh()
+                void today.refresh()
+              }}
+              className={`rounded-lg text-[var(--apple-text-secondary)] ${
+                isMember && articleReady ? '' : 'ml-auto'
+              }`}
+            >
               刷新
             </Button>
+          </div>
+
+          {/* Today queue summary */}
+          <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+            <SummaryCell label="待复习" value={queue.review_cards.length} />
+            <SummaryCell label="待新学" value={queue.new_cards.length} />
+            <SummaryCell label="今日已完成" value={localDone} />
           </div>
 
           {isFinished && (
@@ -189,6 +364,26 @@ export default function StudyPage() {
             </div>
           )}
         </div>
+
+        {/* Tips for non-PRO */}
+        {!isMember && (
+          <div className="rounded-2xl bg-[var(--apple-card-bg)] p-4 shadow-[var(--apple-shadow-md)] md:p-5">
+            <div className="flex items-start gap-3">
+              <span className="text-2xl">✨</span>
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-semibold text-[var(--apple-text)]">
+                  开通 PRO 解锁文中背单词
+                </div>
+                <div className="mt-1 text-xs text-[var(--apple-text-secondary)]">
+                  AI 每日为你定制配套文章 + 听力，单词在语境中真正记住。
+                </div>
+              </div>
+              <Button size="small" onClick={() => navigate('/membership')} className="rounded-lg">
+                了解
+              </Button>
+            </div>
+          </div>
+        )}
 
         <PlanSetupModal
           state={setup}
@@ -202,7 +397,7 @@ export default function StudyPage() {
     )
   }
 
-  // No plan yet — show book picker
+  // ============ No plan yet — book picker ============
   return (
     <div className="page-fade-in mx-auto max-w-3xl space-y-4">
       <div className="rounded-2xl bg-[var(--apple-card-bg)] p-5 shadow-[var(--apple-shadow-md)] md:p-6">
@@ -234,6 +429,41 @@ export default function StudyPage() {
         onSubmit={handleCreatePlan}
         onCancel={() => setSetup((s) => ({ ...s, open: false }))}
       />
+    </div>
+  )
+}
+
+// ============ Sub-components ============
+
+function ReadyChip({
+  icon,
+  label,
+  ready,
+}: {
+  icon: React.ReactNode
+  label: string
+  ready: boolean
+}) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+        ready
+          ? 'bg-[rgba(52,199,89,0.12)] text-[var(--apple-green)]'
+          : 'bg-[var(--apple-light-gray)] text-[var(--apple-text-secondary)]'
+      }`}
+    >
+      <span className="text-sm">{icon}</span>
+      <span>{label}</span>
+      <span>{ready ? '✓' : '⏳'}</span>
+    </span>
+  )
+}
+
+function SummaryCell({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="rounded-xl bg-[var(--apple-light-gray)] px-3 py-2.5">
+      <div className="text-lg font-semibold text-[var(--apple-text)]">{value}</div>
+      <div className="mt-0.5 text-xs text-[var(--apple-text-secondary)]">{label}</div>
     </div>
   )
 }
@@ -319,7 +549,10 @@ function PlanSetupModal({
             max={500}
             value={state.wordsPerDay}
             onChange={(v) =>
-              onChange({ ...state, wordsPerDay: Math.max(MIN_WORDS_PER_DAY, Number(v) || MIN_WORDS_PER_DAY) })
+              onChange({
+                ...state,
+                wordsPerDay: Math.max(MIN_WORDS_PER_DAY, Number(v) || MIN_WORDS_PER_DAY),
+              })
             }
             className="w-full"
             addonAfter="词"

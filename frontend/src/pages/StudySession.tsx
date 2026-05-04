@@ -4,7 +4,7 @@ import { Button, Modal, Popconfirm, Skeleton, Spin, message } from 'antd'
 import { ArrowLeftOutlined, CloseOutlined, SoundOutlined } from '@ant-design/icons'
 import FlipCard from '../components/FlipCard'
 import WordDetailCard from '../components/WordDetailCard'
-import { lookupApi, studyApi } from '../services/api'
+import { lookupApi, studyApi, todayApi } from '../services/api'
 import {
   playWordAudio as cachedPlayWordAudio,
   playTextAudio as cachedPlayTextAudio,
@@ -119,6 +119,23 @@ export default function StudySession() {
   const cardStartRef = useRef<number>(Date.now())
   const lookupCacheRef = useRef<Map<string, LookupResult>>(new Map())
   const lastCardIdRef = useRef<number | null>(null)
+  const flippedEventRef = useRef<Set<number>>(new Set())
+
+  // Fire-and-forget event emitter for v3 agent (flip/skip/delete).
+  // Backend silently ignores events for users without an active today run,
+  // so we don't need to gate by source.
+  const emitTodayEvent = useCallback(
+    (word: string, eventType: 'flip' | 'skip' | 'delete') => {
+      if (!word) return
+      const responseMs = Math.max(0, Date.now() - cardStartRef.current)
+      void todayApi
+        .event({ word, event_type: eventType, response_ms: responseMs })
+        .catch(() => {
+          /* silent — must not block UI */
+        })
+    },
+    [],
+  )
 
   // Touch gesture refs
   const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null)
@@ -193,6 +210,17 @@ export default function StudySession() {
     [fetchLookup],
   )
 
+  // Emit `flip` event once per card-id per session (when going front -> back).
+  const handleFlipEvent = useCallback(
+    (card: StudyCard | null) => {
+      if (!card) return
+      if (flippedEventRef.current.has(card.id)) return
+      flippedEventRef.current.add(card.id)
+      emitTodayEvent(card.word, 'flip')
+    },
+    [emitTodayEvent],
+  )
+
   const advance = useCallback(
     (nextPool: StudyCard[], nextCounter: CounterMap) => {
       const next = pickNextCard(nextPool, nextCounter, lastCardIdRef.current)
@@ -214,6 +242,7 @@ export default function StudySession() {
       const fresh = loadCounter(userKey)
       setCounter(fresh)
       lastCardIdRef.current = null
+      flippedEventRef.current = new Set()
       const next = pickNextCard(allCards, fresh, null)
       presentCard(next)
     } catch (err) {
@@ -282,12 +311,13 @@ export default function StudySession() {
         advance(nextPool, nextCounter)
       } else {
         setLastRating('know')
+        handleFlipEvent(currentCard)
         setFlipped(true)
       }
     } finally {
       setSubmitting(false)
     }
-  }, [advance, counter, currentCard, pool, submitRating, submitting, userKey])
+  }, [advance, counter, currentCard, handleFlipEvent, pool, submitRating, submitting, userKey])
 
   const handleFuzzyOrUnknown = useCallback(
     async (rating: 0 | 1) => {
@@ -301,6 +331,12 @@ export default function StudySession() {
         setCounter(nextCounter)
         saveCounter(userKey, nextCounter)
         setLastRating(rating === 1 ? 'fuzzy' : 'unknown')
+        // rating=0 ("不会") is treated as the v3 "skip" signal — user
+        // chose to bypass active recall.
+        if (rating === 0) {
+          emitTodayEvent(currentCard.word, 'skip')
+        }
+        handleFlipEvent(currentCard)
         setFlipped(true)
         if (!lookupResult && !lookupLoading) {
           void fetchLookup(currentCard.word)
@@ -309,7 +345,7 @@ export default function StudySession() {
         setSubmitting(false)
       }
     },
-    [counter, currentCard, fetchLookup, lookupLoading, lookupResult, submitRating, submitting, userKey],
+    [counter, currentCard, emitTodayEvent, fetchLookup, handleFlipEvent, lookupLoading, lookupResult, submitRating, submitting, userKey],
   )
 
   const handleNext = useCallback(() => {
@@ -334,6 +370,7 @@ export default function StudySession() {
     const word = currentCard.word
     try {
       await studyApi.deleteCard(cardId)
+      emitTodayEvent(word, 'delete')
       message.success(`「${word}」已加入「已学会」`)
       const nextPool = pool.filter((c) => c.id !== cardId)
       setPool(nextPool)
@@ -348,7 +385,7 @@ export default function StudySession() {
     } catch {
       message.error('操作失败')
     }
-  }, [advance, counter, currentCard, pool, userKey])
+  }, [advance, counter, currentCard, emitTodayEvent, pool, userKey])
 
   // -------------------------------------------------------------------------
   // Touch gestures
@@ -383,13 +420,17 @@ export default function StudySession() {
         // Ignore taps on buttons, links, or other interactive elements
         const interactive = target.closest('button, a, input, [role="button"]')
         if (!interactive) {
-          setFlipped((f) => !f)
+          setFlipped((f) => {
+            const next = !f
+            if (next) handleFlipEvent(currentCard)
+            return next
+          })
         }
       }
 
       touchStartRef.current = null
     },
-    [currentCard, flipped, handleNext],
+    [currentCard, flipped, handleFlipEvent, handleNext],
   )
 
   const handleJumpPhrase = useCallback((phrase: string) => {
