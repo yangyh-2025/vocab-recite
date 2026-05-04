@@ -13,11 +13,12 @@ Routes:
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from database import get_db
 from deps import get_current_user
@@ -123,6 +124,7 @@ async def get_plan(user: dict = Depends(get_current_user)):
 @router.post("/plan", response_model=StudyPlanOut)
 async def create_plan(
     body: StudyPlanCreate,
+    request: Request,
     user: dict = Depends(get_current_user),
 ) -> StudyPlanOut:
     user_id = int(user["id"])
@@ -187,6 +189,33 @@ async def create_plan(
     plan = await _load_active_plan(user_id)
     if not plan:
         raise HTTPException(status_code=500, detail="计划创建失败")
+
+    # Agent V3: book-selection completion is a cold-start trigger. Best-effort.
+    try:
+        agent_jobs = getattr(request.app.state, "agent_jobs", None)
+        if agent_jobs is not None:
+            from datetime import date as _date
+            try:
+                from zoneinfo import ZoneInfo  # type: ignore
+                _tz = ZoneInfo("Asia/Shanghai")
+            except Exception:  # pragma: no cover
+                from datetime import timedelta as _td, timezone as _tzmod
+                _tz = _tzmod(_td(hours=8))
+            today_iso = datetime.now(_tz).date().isoformat()
+            await agent_jobs.enqueue(
+                user_id=user_id,
+                plan_date=today_iso,
+                priority="instant",
+                reason="plan_change",
+            )
+        else:
+            logger.warning(
+                "agent_jobs registry missing on create_plan; skipping enqueue user=%s",
+                user_id,
+            )
+    except Exception as exc:
+        logger.warning("agent enqueue on plan create failed user=%s: %s", user_id, exc)
+
     return _plan_to_model(plan)
 
 
@@ -502,6 +531,59 @@ async def submit_review(
             await daily_stats.incr_stat(user_id, "master_count")
         except Exception as exc:
             logger.warning("daily_stats master_count hook failed: %s", exc)
+
+    # Agent V3: append rating event to user_study_events for the
+    # EventAggregator/PersonalityProfiler/ReviewPicker pipeline. Best-effort —
+    # never break the rating flow.
+    try:
+        event_type = f"rate_{rating}"
+        payload = {
+            "prior_status": prior_status,
+            "prior_repetitions": int(row["repetitions"] or 0),
+            "prior_lapses": int(row["lapses"] or 0),
+            "prior_ease_factor": float(row["ease_factor"] or 2.5),
+            "card_id": int(body.card_id),
+        }
+        try:
+            payload_json = json.dumps(payload, ensure_ascii=False)
+        except (TypeError, ValueError):
+            payload_json = None
+        async with get_db() as db:
+            await db.execute(
+                """
+                INSERT INTO user_study_events
+                    (user_id, plan_date, word, event_type, response_ms, payload)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    user_id,
+                    today,
+                    row["word"],
+                    event_type,
+                    body.response_ms,
+                    payload_json,
+                ),
+            )
+            await db.commit()
+    except Exception as exc:
+        logger.debug("user_study_events rating insert failed user=%s: %s", user_id, exc)
+
+    # Agent V3: also mark the agent_daily_words row (if any) as completed when
+    # the user rates one of today's pushed words. This is what
+    # ``daily_agent_words`` task progress reads from.
+    try:
+        async with get_db() as db:
+            await db.execute(
+                """
+                UPDATE agent_daily_words
+                SET completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP)
+                WHERE user_id = ? AND plan_date = ? AND word = ?
+                """,
+                (user_id, today, row["word"]),
+            )
+            await db.commit()
+    except Exception as exc:
+        logger.debug("agent_daily_words completed_at bump failed: %s", exc)
 
     # Trigger task auto-check (study tasks are added in a later phase).
     try:

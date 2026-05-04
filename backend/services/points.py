@@ -13,8 +13,8 @@ from database import get_db
 
 logger = logging.getLogger(__name__)
 
-PointSource = Literal["task", "checkin", "redeem", "admin", "referral", "easter_egg", "card"]
-_VALID_SOURCES = {"task", "checkin", "redeem", "admin", "referral", "easter_egg", "card"}
+PointSource = Literal["task", "checkin", "redeem", "admin", "referral", "easter_egg", "card", "agent"]
+_VALID_SOURCES = {"task", "checkin", "redeem", "admin", "referral", "easter_egg", "card", "agent"}
 
 
 async def grant_points(user_id: int, points: int, source: PointSource, ref_id: Optional[str] = None) -> int:

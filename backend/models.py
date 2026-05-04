@@ -210,6 +210,13 @@ class ProfileUpdate(BaseModel):
     learning_level: Optional[str] = Field(default=None, max_length=32)
     target_level: Optional[str] = Field(default=None, max_length=32)
     theme_preference: Optional[Literal["light", "dark", "system"]] = None
+    agent_prefer_level: Optional[str] = Field(default=None, max_length=16)
+    # JSON-encoded list[str]; ``None`` clears the blacklist.
+    agent_topic_blacklist: Optional[str] = Field(default=None, max_length=1024)
+    # JSON-encoded list[str]; ``None`` clears the whitelist.
+    agent_topic_whitelist: Optional[str] = Field(default=None, max_length=1024)
+    # ISO 8601 datetime string; ``None`` clears the pause.
+    agent_pause_until: Optional[str] = Field(default=None)
 
 
 class UserSelf(BaseModel):
@@ -231,6 +238,11 @@ class UserSelf(BaseModel):
     points: int = 0
     must_change_password: bool = False
     created_at: Optional[str] = None
+    agent_prefer_level: Optional[str] = None
+    agent_topic_blacklist: Optional[str] = None
+    agent_topic_whitelist: Optional[str] = None
+    agent_topic_temp_blacklist: Optional[str] = None
+    agent_pause_until: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------
@@ -631,6 +643,7 @@ class ReviewSubmitRequest(BaseModel):
     card_id: int
     rating: int = Field(ge=0, le=2)  # 0=不会, 1=模糊, 2=认识
     duration_seconds: Optional[int] = Field(default=None, ge=0, le=3600)
+    response_ms: Optional[int] = Field(default=None, ge=0, le=600000)
 
 
 class ReviewSubmitResponse(BaseModel):

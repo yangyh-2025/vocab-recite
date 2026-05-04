@@ -246,6 +246,71 @@ TASK_DEFS: list[dict] = [
         "target": 10,
         "points": 1000,
     },
+    # ---- Agent V3 — daily learning pack tasks ----
+    {
+        "slug": "agent_first_use",
+        "title": "首次完成今日学习包",
+        "description": "完成你的第一份AI每日学习包。",
+        "category": "newbie",
+        "target": 1,
+        "points": 500,
+    },
+    {
+        "slug": "daily_agent_words",
+        "title": "今日完成所有AI推送词",
+        "description": "今日学习包内全部单词翻面或标记。",
+        "category": "daily",
+        "target": 1,
+        "points": 300,
+    },
+    {
+        "slug": "daily_agent_article",
+        "title": "今日读完AI文章",
+        "description": "今日学习包配套文章读完。",
+        "category": "daily",
+        "target": 1,
+        "points": 200,
+    },
+    {
+        "slug": "daily_agent_perfect",
+        "title": "今日全部满意",
+        "description": "今日所有词标记『认识』+ 文章👍。",
+        "category": "daily",
+        "target": 1,
+        "points": 500,
+    },
+    {
+        "slug": "agent_streak_7",
+        "title": "连续 7 天完成学习包",
+        "description": "连续 7 天完成今日学习包。",
+        "category": "weekly",
+        "target": 7,
+        "points": 1500,
+    },
+    {
+        "slug": "agent_streak_30",
+        "title": "连续 30 天完成学习包",
+        "description": "连续 30 天完成今日学习包。",
+        "category": "weekly",
+        "target": 30,
+        "points": 5000,
+    },
+    {
+        "slug": "weekly_agent_streak_5",
+        "title": "本周连续 5 天完成学习包",
+        "description": "本周内连续 5 天完成今日学习包。",
+        "category": "weekly",
+        "target": 5,
+        "points": 1000,
+    },
+    {
+        "slug": "weekly_agent_master_20",
+        "title": "本周掌握 20 个 Agent 推送词",
+        "description": "本周通过 AI 学习包掌握 (rate=2) 20 个新词。",
+        "category": "weekly",
+        "target": 20,
+        "points": 1500,
+    },
 ]
 
 _TASKS_BY_SLUG: dict[str, dict] = {t["slug"]: t for t in TASK_DEFS}
@@ -488,6 +553,227 @@ async def get_task_progress(user_id: int, slug: str) -> int:
             ) as cur:
                 row = await cur.fetchone()
             return int(row["total"] or 0) if row else 0
+
+        # ---- Agent V3 ----
+
+        if slug == "agent_first_use":
+            async with db.execute(
+                """
+                SELECT 1 FROM agent_daily_runs
+                WHERE user_id = ? AND status = 'complete'
+                LIMIT 1
+                """,
+                (user_id,),
+            ) as cur:
+                row = await cur.fetchone()
+            return 1 if row else 0
+
+        if slug == "daily_agent_words":
+            today = _today_shanghai()
+            async with db.execute(
+                """
+                SELECT 1 FROM agent_daily_runs
+                WHERE user_id = ? AND plan_date = ? AND status = 'complete'
+                LIMIT 1
+                """,
+                (user_id, today),
+            ) as cur:
+                run_row = await cur.fetchone()
+            if not run_row:
+                return 0
+            async with db.execute(
+                """
+                SELECT
+                    COUNT(*) AS total,
+                    SUM(CASE WHEN completed_at IS NOT NULL THEN 1 ELSE 0 END) AS done
+                FROM agent_daily_words
+                WHERE user_id = ? AND plan_date = ?
+                """,
+                (user_id, today),
+            ) as cur:
+                count_row = await cur.fetchone()
+            if not count_row:
+                return 0
+            total = int(count_row["total"] or 0)
+            done = int(count_row["done"] or 0)
+            if total == 0:
+                return 0
+            return 1 if done >= total else 0
+
+        if slug == "daily_agent_article":
+            today = _today_shanghai()
+            async with db.execute(
+                """
+                SELECT 1 FROM agent_daily_runs
+                WHERE user_id = ? AND plan_date = ? AND status = 'complete'
+                LIMIT 1
+                """,
+                (user_id, today),
+            ) as cur:
+                run_row = await cur.fetchone()
+            if not run_row:
+                return 0
+            async with db.execute(
+                """
+                SELECT agent_article_read FROM user_daily_stats
+                WHERE user_id = ? AND stat_date = ?
+                """,
+                (user_id, today),
+            ) as cur:
+                stat_row = await cur.fetchone()
+            read = int((stat_row and stat_row["agent_article_read"]) or 0)
+            return 1 if read >= 1 else 0
+
+        if slug == "daily_agent_perfect":
+            today = _today_shanghai()
+            # 1) Run complete.
+            async with db.execute(
+                """
+                SELECT 1 FROM agent_daily_runs
+                WHERE user_id = ? AND plan_date = ? AND status = 'complete'
+                LIMIT 1
+                """,
+                (user_id, today),
+            ) as cur:
+                run_row = await cur.fetchone()
+            if not run_row:
+                return 0
+            # 2) Article read.
+            async with db.execute(
+                """
+                SELECT agent_article_read FROM user_daily_stats
+                WHERE user_id = ? AND stat_date = ?
+                """,
+                (user_id, today),
+            ) as cur:
+                stat_row = await cur.fetchone()
+            if not stat_row or int(stat_row["agent_article_read"] or 0) < 1:
+                return 0
+            # 3) Article thumb_up.
+            async with db.execute(
+                """
+                SELECT thumb_up FROM daily_agent_articles
+                WHERE user_id = ? AND plan_date = ?
+                """,
+                (user_id, today),
+            ) as cur:
+                article_row = await cur.fetchone()
+            if not article_row or int(article_row["thumb_up"] or 0) != 1:
+                return 0
+            # 4) All today's review words rated 2 (rate_2). The agent_daily_words
+            # rows have source='review' for review picks. We require every one
+            # of them to have a corresponding rate_2 event today.
+            async with db.execute(
+                """
+                SELECT word FROM agent_daily_words
+                WHERE user_id = ? AND plan_date = ? AND source = 'review'
+                """,
+                (user_id, today),
+            ) as cur:
+                review_rows = await cur.fetchall()
+            review_words = [r["word"] for r in review_rows if r and r["word"]]
+            if not review_words:
+                # No review words today — perfection still requires the
+                # other gates only.
+                return 1
+            placeholders = ",".join("?" for _ in review_words)
+            async with db.execute(
+                f"""
+                SELECT DISTINCT word FROM user_study_events
+                WHERE user_id = ? AND plan_date = ? AND event_type = 'rate_2'
+                  AND word IN ({placeholders})
+                """,
+                (user_id, today, *review_words),
+            ) as cur:
+                rated_rows = await cur.fetchall()
+            rated_words = {r["word"] for r in rated_rows if r and r["word"]}
+            return 1 if all(w in rated_words for w in review_words) else 0
+
+        if slug in {"agent_streak_7", "agent_streak_30"}:
+            cap = 7 if slug == "agent_streak_7" else 30
+            async with db.execute(
+                """
+                SELECT DISTINCT plan_date FROM agent_daily_runs
+                WHERE user_id = ? AND status = 'complete'
+                ORDER BY plan_date DESC
+                LIMIT ?
+                """,
+                (user_id, cap + 5),
+            ) as cur:
+                rows = await cur.fetchall()
+            dates = [r["plan_date"] for r in rows if r and r["plan_date"]]
+            if not dates:
+                return 0
+            from datetime import date as _date
+            try:
+                parsed = sorted(
+                    {_date.fromisoformat(d) for d in dates},
+                    reverse=True,
+                )
+            except ValueError:
+                return 0
+            today = _shanghai_now().date()
+            if parsed[0] != today:
+                return 0
+            run = 1
+            for i in range(1, len(parsed)):
+                if parsed[i] == parsed[i - 1] - timedelta(days=1):
+                    run += 1
+                else:
+                    break
+            return min(run, cap)
+
+        if slug == "weekly_agent_streak_5":
+            monday, sunday = await _rolling_week_bounds(user_id)
+            async with db.execute(
+                """
+                SELECT DISTINCT plan_date FROM agent_daily_runs
+                WHERE user_id = ? AND status = 'complete'
+                  AND plan_date >= ? AND plan_date <= ?
+                ORDER BY plan_date ASC
+                """,
+                (user_id, monday, sunday),
+            ) as cur:
+                rows = await cur.fetchall()
+            dates = [r["plan_date"] for r in rows if r and r["plan_date"]]
+            if not dates:
+                return 0
+            from datetime import date as _date
+            try:
+                parsed_days = sorted({_date.fromisoformat(d) for d in dates})
+            except ValueError:
+                return 0
+            longest = 1
+            current = 1
+            for i in range(1, len(parsed_days)):
+                if parsed_days[i] == parsed_days[i - 1] + timedelta(days=1):
+                    current += 1
+                    if current > longest:
+                        longest = current
+                else:
+                    current = 1
+            return min(longest, 5)
+
+        if slug == "weekly_agent_master_20":
+            monday, sunday = await _rolling_week_bounds(user_id)
+            async with db.execute(
+                """
+                SELECT COUNT(DISTINCT use.word) AS c
+                FROM user_study_events use
+                JOIN agent_daily_words adw
+                  ON adw.user_id = use.user_id
+                 AND adw.plan_date = use.plan_date
+                 AND adw.word = use.word
+                WHERE use.user_id = ?
+                  AND use.event_type = 'rate_2'
+                  AND use.word IS NOT NULL
+                  AND use.plan_date >= ? AND use.plan_date <= ?
+                """,
+                (user_id, monday, sunday),
+            ) as cur:
+                row = await cur.fetchone()
+            count = int(row["c"] or 0) if row else 0
+            return min(count, 20)
 
     raise ValueError(f"未实现任务进度计算: {slug}")
 

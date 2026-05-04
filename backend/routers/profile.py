@@ -7,8 +7,10 @@ The two are functionally equivalent.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -62,6 +64,11 @@ def _user_to_self(row: dict, status: Optional[dict] = None) -> UserSelf:
         points=int(row.get("points") or 0),
         must_change_password=bool(row.get("must_change_password") or 0),
         created_at=str(row.get("created_at")) if row.get("created_at") else None,
+        agent_prefer_level=row.get("agent_prefer_level"),
+        agent_topic_blacklist=row.get("agent_topic_blacklist"),
+        agent_topic_whitelist=row.get("agent_topic_whitelist"),
+        agent_topic_temp_blacklist=row.get("agent_topic_temp_blacklist"),
+        agent_pause_until=row.get("agent_pause_until"),
     )
 
 
@@ -150,6 +157,57 @@ async def update_me(
     if body.theme_preference is not None:
         # Pydantic Literal already restricts to {'light','dark','system'}.
         updates.append(("theme_preference", body.theme_preference))
+
+    if body.agent_prefer_level is not None:
+        level = body.agent_prefer_level.strip()
+        if level and level not in {"A1", "A2", "B1", "B2", "C1", "C2"}:
+            raise HTTPException(status_code=400, detail="学习水平偏好不合法")
+        updates.append(("agent_prefer_level", level or None))
+
+    if body.agent_topic_blacklist is not None:
+        raw = body.agent_topic_blacklist.strip()
+        if raw:
+            try:
+                parsed = json.loads(raw)
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="话题黑名单需为 JSON 数组")
+            if not isinstance(parsed, list) or not all(isinstance(x, str) for x in parsed):
+                raise HTTPException(status_code=400, detail="话题黑名单需为字符串数组")
+            cleaned = [x.strip() for x in parsed if x and x.strip()][:20]
+            updates.append(("agent_topic_blacklist", json.dumps(cleaned, ensure_ascii=False)))
+        else:
+            updates.append(("agent_topic_blacklist", None))
+
+    if body.agent_topic_whitelist is not None:
+        raw = body.agent_topic_whitelist.strip()
+        if raw:
+            try:
+                parsed = json.loads(raw)
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="话题白名单需为 JSON 数组")
+            if not isinstance(parsed, list) or not all(isinstance(x, str) for x in parsed):
+                raise HTTPException(status_code=400, detail="话题白名单需为字符串数组")
+            cleaned = [x.strip() for x in parsed if x and x.strip()][:20]
+            updates.append(("agent_topic_whitelist", json.dumps(cleaned, ensure_ascii=False)))
+        else:
+            updates.append(("agent_topic_whitelist", None))
+
+    if body.agent_pause_until is not None:
+        raw = body.agent_pause_until.strip()
+        if not raw:
+            updates.append(("agent_pause_until", None))
+        else:
+            try:
+                ts = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="暂停时间格式不合法 (需 ISO 8601)")
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+            now_utc = datetime.now(timezone.utc)
+            cap = now_utc + timedelta(days=30)
+            if ts > cap:
+                ts = cap
+            updates.append(("agent_pause_until", ts.isoformat()))
 
     if updates:
         set_clause = ", ".join(f"{col} = ?" for col, _ in updates)

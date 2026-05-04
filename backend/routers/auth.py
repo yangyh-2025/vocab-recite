@@ -327,6 +327,34 @@ async def register(payload: RegisterRequest, request: Request) -> TokenResponse:
     if not user_row:
         raise HTTPException(status_code=500, detail="账号创建失败")
 
+    # Agent V3: kick off the cold-start daily learning pack so the new user
+    # sees their first plan within ~1s. Best-effort — must not block signup.
+    try:
+        agent_jobs = getattr(request.app.state, "agent_jobs", None)
+        if agent_jobs is not None:
+            from datetime import date as _date
+            try:
+                from zoneinfo import ZoneInfo  # type: ignore
+                _tz = ZoneInfo("Asia/Shanghai")
+            except Exception:  # pragma: no cover
+                from datetime import timedelta as _td, timezone as _tzmod
+                _tz = _tzmod(_td(hours=8))
+            from datetime import datetime as _dt
+            today_iso = _dt.now(_tz).date().isoformat()
+            await agent_jobs.enqueue(
+                user_id=user_id,
+                plan_date=today_iso,
+                priority="instant",
+                reason="signup",
+            )
+        else:
+            logger.warning(
+                "agent_jobs registry missing on signup; skipping cold-start enqueue user=%s",
+                user_id,
+            )
+    except Exception as exc:
+        logger.warning("agent cold-start enqueue failed user=%s: %s", user_id, exc)
+
     self_view = await _user_to_self(user_row)
     token = _issue_token(user_row)
     logger.info("register success user=%s ip=%s", user_id, ip)

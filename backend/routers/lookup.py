@@ -88,6 +88,61 @@ async def _bump_user_lookup_count(user_id: int) -> None:
         logger.warning("daily_stats lookup hook failed: %s", exc)
 
 
+async def _record_lookup_history(
+    user_id: int, phrase: str, source: Optional[str]
+) -> None:
+    """UPSERT into lookup_history + append a 'lookup' user_study_events row.
+
+    Best-effort — failures are logged but never propagate so the lookup
+    response is unaffected.
+    """
+    today = _today_utc()
+    try:
+        async with get_db() as db:
+            await db.execute(
+                """
+                INSERT INTO lookup_history
+                    (user_id, phrase, source, lookup_count, first_at, last_at)
+                VALUES (?, ?, ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                ON CONFLICT(user_id, phrase) DO UPDATE SET
+                    lookup_count = lookup_count + 1,
+                    last_at = CURRENT_TIMESTAMP,
+                    source = COALESCE(lookup_history.source, excluded.source)
+                """,
+                (user_id, phrase, source),
+            )
+            await db.commit()
+    except Exception as exc:
+        logger.warning(
+            "lookup_history upsert failed user=%s phrase=%r: %s",
+            user_id,
+            phrase,
+            exc,
+        )
+
+    try:
+        payload = json.dumps(
+            {"source": source} if source else {}, ensure_ascii=False
+        )
+        async with get_db() as db:
+            await db.execute(
+                """
+                INSERT INTO user_study_events
+                    (user_id, plan_date, word, event_type, payload)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (user_id, today, phrase, "lookup", payload),
+            )
+            await db.commit()
+    except Exception as exc:
+        logger.debug(
+            "user_study_events lookup insert failed user=%s phrase=%r: %s",
+            user_id,
+            phrase,
+            exc,
+        )
+
+
 async def _enforce_quota(
     request: Request, user: Optional[dict]
 ) -> Optional[int]:
@@ -111,10 +166,54 @@ def _plural_equals_phrase(result_json: dict, phrase: str) -> bool:
     return bool(plural) and plural == phrase.lower()
 
 
+async def _is_word_in_user_book(user_id: Optional[int], phrase: str) -> bool:
+    """Return True when ``phrase`` already exists in this user's word bank.
+
+    The word bank is backed by ``user_words`` (what wordApi.list/batchAdd
+    operate on). We additionally surface SRS membership via user_study_cards
+    so a word manually added to a study plan also reports as "已加入".
+    """
+    if user_id is None or not phrase:
+        return False
+    try:
+        async with get_db() as db:
+            async with db.execute(
+                """
+                SELECT 1
+                FROM user_words
+                WHERE user_id = ? AND LOWER(word) = LOWER(?)
+                LIMIT 1
+                """,
+                (user_id, phrase),
+            ) as cur:
+                if await cur.fetchone():
+                    return True
+            async with db.execute(
+                """
+                SELECT 1
+                FROM user_study_cards
+                WHERE user_id = ? AND LOWER(word) = LOWER(?)
+                LIMIT 1
+                """,
+                (user_id, phrase),
+            ) as cur:
+                if await cur.fetchone():
+                    return True
+    except Exception as exc:
+        logger.debug(
+            "in_user_book check failed user=%s phrase=%r: %s",
+            user_id,
+            phrase,
+            exc,
+        )
+    return False
+
+
 @router.post("")
 async def lookup_endpoint(
     request: Request,
     body: LookupRequest,
+    context: Optional[str] = Query(default=None, max_length=32),
     user: Optional[dict] = Depends(get_optional_user),
 ):
     phrase = body.phrase.strip().lower() if body.phrase else ""
@@ -139,6 +238,22 @@ async def lookup_endpoint(
                 )
             else:
                 logger.info(f"Cache hit for phrase: {phrase}")
+                # Record history for authenticated users even on cache hits;
+                # cache hits do NOT consume guest quota and do NOT bump user
+                # lookup_count, but we still want the history signal.
+                if user is not None:
+                    try:
+                        await _record_lookup_history(
+                            int(user["id"]), phrase, context
+                        )
+                    except Exception as exc:
+                        logger.debug(
+                            "lookup_history (cache hit) failed: %s", exc
+                        )
+                cached_user_id = int(user["id"]) if user is not None else None
+                cached["in_user_book"] = await _is_word_in_user_book(
+                    cached_user_id, phrase
+                )
                 return cached
 
     # Cache miss (or stale) — now enforce quota and call the LLM.
@@ -178,8 +293,10 @@ async def lookup_endpoint(
 
     if user_id is not None:
         await _bump_user_lookup_count(user_id)
+        await _record_lookup_history(user_id, phrase, context)
         await _safe_auto_check(user_id)
 
+    result_json["in_user_book"] = await _is_word_in_user_book(user_id, phrase)
     return result_json
 
 
