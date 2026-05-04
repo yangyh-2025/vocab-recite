@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from database import init_db
 from routers import (
     admin,
+    admin_agent,
     admin_wordbooks,
     articles,
     auth,
@@ -23,8 +24,11 @@ from routers import (
     referral,
     settings,
     study,
+    study_today,
     words,
 )
+from services.agent.registry import AgentJobRegistry
+from services.agent.scheduler import start_scheduler, stop_scheduler
 from services.cache_jobs import CacheJobRegistry
 
 os.makedirs("data", exist_ok=True)
@@ -53,7 +57,15 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     await init_db()
     app.state.cache_jobs = CacheJobRegistry()
-    yield
+    # Agent V3 — priority-queued daily-plan registry + cron scheduler.
+    app.state.agent_jobs = AgentJobRegistry()
+    await app.state.agent_jobs.start()
+    start_scheduler(app)
+    try:
+        yield
+    finally:
+        await stop_scheduler(app)
+        await app.state.agent_jobs.shutdown()
 
 
 app = FastAPI(title="文中背单词 API", lifespan=lifespan)
@@ -97,7 +109,9 @@ app.include_router(membership.router)
 app.include_router(points_router.router)
 app.include_router(referral.router)
 app.include_router(study.router)
+app.include_router(study_today.router)
 app.include_router(admin.router)
+app.include_router(admin_agent.router)
 app.include_router(admin_wordbooks.router)
 app.include_router(cache_jobs_router.router)
 
