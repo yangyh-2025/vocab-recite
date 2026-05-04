@@ -24,6 +24,7 @@ import { playWordAudio as cachedPlayWordAudio } from '../services/audioCache'
 import type { LookupResult } from '../types'
 import AudioPlayer from '../components/AudioPlayer'
 import { useIsMobile } from '../hooks/useIsMobile'
+import { useTodayStream } from '../hooks/useTodayStream'
 import { useAuth } from '../contexts/AuthContext'
 
 const { Title, Paragraph, Text } = Typography
@@ -205,6 +206,8 @@ export default function StudyArticleToday() {
   const isMobile = useIsMobile()
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const finishedReportedRef = useRef(false)
+  const today = useTodayStream()
+  const lastRunIdRef = useRef<number | null>(null)
 
   const fetchArticle = useCallback(async () => {
     setLoading(true)
@@ -241,6 +244,27 @@ export default function StudyArticleToday() {
   useEffect(() => {
     void fetchArticle()
   }, [fetchArticle])
+
+  // Refetch when the SSE pipeline reports new audio is ready while the local
+  // article snapshot still has no audio_path. Prevents the page from getting
+  // stuck on "音频生成中" when warmer_tts finishes after the initial fetch.
+  useEffect(() => {
+    if (!article) return
+    if (today.audioReady && !article.audio_path) {
+      void fetchArticle()
+    }
+  }, [today.audioReady, article, fetchArticle])
+
+  // Refetch when the run id changes (e.g. user pressed 换一篇 — orchestrator
+  // creates a new run that overwrites the article body).
+  useEffect(() => {
+    const runId = today.run?.id ?? null
+    const prev = lastRunIdRef.current
+    if (prev !== null && runId !== null && runId !== prev) {
+      void fetchArticle()
+    }
+    lastRunIdRef.current = runId
+  }, [today.run?.id, fetchArticle])
 
   // selection -> lookup
   useEffect(() => {

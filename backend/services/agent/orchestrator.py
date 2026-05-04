@@ -691,7 +691,7 @@ async def _persist_article(
                     "UPDATE daily_agent_articles SET "
                     "  title=?, content=?, translation=?, words=?, "
                     "  genre=?, theme=?, word_level=?, tts_voice=?, "
-                    "  audio_pending=1, regenerated_count=regenerated_count+1 "
+                    "  audio_pending=1 "
                     "WHERE id=?",
                     (
                         draft.title,

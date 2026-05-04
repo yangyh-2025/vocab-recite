@@ -628,8 +628,10 @@ async def regenerate_today(
       - 100-pt deduction via ``services.points.deduct_points`` BEFORE enqueue;
         refund if enqueue fails.
 
-    The orchestrator may also bump ``regenerated_count`` again on completion;
-    that's fine — this is a counter, not a strict UNIQUE.
+    The handler owns ``regenerated_count``: it is bumped here once after the
+    points deduction, and rolled back on enqueue failure. The orchestrator's
+    UPSERT path must NOT bump this counter again, otherwise the daily cap of 1
+    would lock users out after a single regenerate.
     """
     reg = _registry(request)
     user_id = int(user["id"])

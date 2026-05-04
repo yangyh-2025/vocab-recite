@@ -62,6 +62,16 @@ async def _seed_users_with_plans(
                 """,
                 (uid, book_id),
             )
+            # Seed a recent event so the "active within 14 days" filter
+            # in _active_plan_users_in_bucket does not exclude this user.
+            await db.execute(
+                """
+                INSERT INTO user_study_events
+                    (user_id, plan_date, event_type, created_at)
+                VALUES (?, '2026-05-04', 'article_open', datetime('now'))
+                """,
+                (uid,),
+            )
         await db.commit()
 
 

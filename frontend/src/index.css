@@ -563,11 +563,13 @@ body {
   background: rgba(0, 0, 0, 0.35);
   z-index: 200;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 0.3s ease;
 }
 
 .sheet-overlay.open {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .sheet {
