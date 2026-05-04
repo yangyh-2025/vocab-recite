@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from database import AUDIO_DIR, get_db
-from deps import get_current_user, require_member
+from deps import get_current_user
 from services import daily_stats
 
 logger = logging.getLogger(__name__)
@@ -617,21 +617,14 @@ async def submit_today_feedback(
 @router.post("/today/regenerate")
 async def regenerate_today(
     request: Request,
-    user: dict = Depends(require_member),
+    user: dict = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """PRO-only: enqueue a fresh instant job. New run overwrites current article.
+    """Enqueue a fresh instant job. New run overwrites current article.
 
-    Contract (v3 §4):
-      - PRO required (via require_member dependency).
-      - At most 1 regenerate per user per day (counted by
-        ``daily_agent_articles.regenerated_count``).
-      - 100-pt deduction via ``services.points.deduct_points`` BEFORE enqueue;
-        refund if enqueue fails.
-
-    The handler owns ``regenerated_count``: it is bumped here once after the
-    points deduction, and rolled back on enqueue failure. The orchestrator's
-    UPSERT path must NOT bump this counter again, otherwise the daily cap of 1
-    would lock users out after a single regenerate.
+    Contract:
+      - First 3 regenerates per user per day are free.
+      - Beyond 3 costs 100 points per regenerate.
+      - Points are deducted BEFORE enqueue; refunded if enqueue fails.
     """
     reg = _registry(request)
     user_id = int(user["id"])
@@ -641,7 +634,7 @@ async def regenerate_today(
     if not callable(enqueue):
         raise HTTPException(status_code=503, detail="今日学习包服务未就绪")
 
-    # Daily cap: at most 1 regenerate per day for everyone.
+    # Check current regenerated_count
     async with get_db() as db:
         async with db.execute(
             "SELECT COALESCE(regenerated_count, 0) FROM daily_agent_articles "
@@ -650,25 +643,25 @@ async def regenerate_today(
         ) as cur:
             row = await cur.fetchone()
     prior_regen = int(row[0]) if row and row[0] else 0
-    if prior_regen >= 1:
-        raise HTTPException(status_code=429, detail="今日只能换 1 次")
 
-    # Deduct 100 points up-front. Refund if enqueue fails.
-    from services import points as points_service
+    # First 3 regenerates per day are free; beyond that costs 100 points.
+    points_deducted = False
     ref_id = f"regen:{user_id}:{today}"
-    try:
-        await points_service.deduct_points(
-            user_id=user_id,
-            points=100,
-            source="agent",
-            ref_id=ref_id,
-        )
-    except ValueError as exc:
-        # deduct_points raises ValueError on insufficient balance.
-        msg = str(exc)
-        if "积分不足" in msg or "insufficient" in msg.lower():
-            raise HTTPException(status_code=402, detail="积分不足 (需要 100)")
-        raise HTTPException(status_code=400, detail=msg)
+    if prior_regen >= 3:
+        from services import points as points_service
+        try:
+            await points_service.deduct_points(
+                user_id=user_id,
+                points=100,
+                source="agent",
+                ref_id=ref_id,
+            )
+            points_deducted = True
+        except ValueError as exc:
+            msg = str(exc)
+            if "积分不足" in msg or "insufficient" in msg.lower():
+                raise HTTPException(status_code=402, detail="积分不足 (需要 100)")
+            raise HTTPException(status_code=400, detail=msg)
 
     # Best-effort: bump regenerated_count immediately so admins can see demand
     # even before the new run lands.
@@ -694,17 +687,22 @@ async def regenerate_today(
             reason="regenerate",
         )
     except Exception as exc:
-        # Refund the 100 points and roll back the regen counter.
-        logger.warning("regenerate enqueue failed user=%s: %s — refunding 100", user_id, exc)
-        try:
-            await points_service.grant_points(
-                user_id=user_id,
-                points=100,
-                source="agent",
-                ref_id=f"refund:{ref_id}",
-            )
-        except Exception as refund_exc:
-            logger.error("regenerate refund failed user=%s: %s", user_id, refund_exc)
+        # Refund points if deducted, and roll back the regen counter.
+        logger.warning(
+            "regenerate enqueue failed user=%s: %s — refunding if needed",
+            user_id,
+            exc,
+        )
+        if points_deducted:
+            try:
+                await points_service.grant_points(
+                    user_id=user_id,
+                    points=100,
+                    source="agent",
+                    ref_id=f"refund:{ref_id}",
+                )
+            except Exception as refund_exc:
+                logger.error("regenerate refund failed user=%s: %s", user_id, refund_exc)
         try:
             async with get_db() as db:
                 await db.execute(

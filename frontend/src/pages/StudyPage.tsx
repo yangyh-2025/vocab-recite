@@ -142,12 +142,25 @@ export default function StudyPage() {
   const startSession = () => navigate('/study/session')
   const startReading = () => navigate('/study/article/today')
 
+  const [regenerating, setRegenerating] = useState(false)
+
   const handleRegenerate = useCallback(async () => {
+    setRegenerating(true)
     try {
       await todayApi.regenerate()
       message.success('正在重新生成文章…')
-    } catch {
-      message.error('换篇失败')
+    } catch (err: unknown) {
+      const status =
+        typeof err === 'object' && err !== null && 'response' in err
+          ? (err as { response?: { status?: number } }).response?.status
+          : undefined
+      if (status === 429) {
+        message.error('今日只能换 1 次，请明天再试')
+      } else {
+        message.error('换篇失败')
+      }
+    } finally {
+      setRegenerating(false)
     }
   }, [])
 
@@ -323,12 +336,13 @@ export default function StudyPage() {
             <ReadyChip icon={<ReadOutlined />} label="文" ready={articleReady} />
             <ReadyChip icon={<SoundOutlined />} label="音" ready={audioReady} />
 
-            {/* PRO 换一篇 */}
-            {isMember && articleReady && (
+            {/* 换一篇 */}
+            {articleReady && (
               <Button
                 type="text"
                 size="small"
                 icon={<SwapOutlined />}
+                loading={regenerating}
                 onClick={handleRegenerate}
                 className="ml-auto rounded-lg text-[var(--apple-text-secondary)] hover:!text-[var(--apple-blue)]"
               >

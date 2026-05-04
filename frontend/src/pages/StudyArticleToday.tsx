@@ -208,6 +208,7 @@ export default function StudyArticleToday() {
   const finishedReportedRef = useRef(false)
   const today = useTodayStream()
   const lastRunIdRef = useRef<number | null>(null)
+  const prevAudioReadyRef = useRef(false)
 
   const fetchArticle = useCallback(async () => {
     setLoading(true)
@@ -250,7 +251,9 @@ export default function StudyArticleToday() {
   // stuck on "音频生成中" when warmer_tts finishes after the initial fetch.
   useEffect(() => {
     if (!article) return
-    if (today.audioReady && !article.audio_path) {
+    const becameReady = today.audioReady && !prevAudioReadyRef.current
+    prevAudioReadyRef.current = today.audioReady
+    if (becameReady && !article.audio_path) {
       void fetchArticle()
     }
   }, [today.audioReady, article, fetchArticle])
@@ -438,21 +441,27 @@ export default function StudyArticleToday() {
   )
 
   const handleRegenerate = useCallback(async () => {
-    if (!user?.is_member) {
-      message.info('PRO 会员可使用「换一篇」')
-      return
-    }
     setRegenerating(true)
     try {
       await todayApi.regenerate()
       message.success('正在重新生成文章…')
       await fetchArticle()
-    } catch {
-      message.error('换篇失败')
+    } catch (err: unknown) {
+      const status =
+        typeof err === 'object' && err !== null && 'response' in err
+          ? (err as { response?: { status?: number } }).response?.status
+          : undefined
+      if (status === 402) {
+        message.error('积分不足 (需要 100)')
+      } else if (status === 429) {
+        message.error('操作过于频繁，请稍后再试')
+      } else {
+        message.error('换篇失败')
+      }
     } finally {
       setRegenerating(false)
     }
-  }, [user, fetchArticle])
+  }, [fetchArticle])
 
   // Track scroll-to-bottom -> article_finish
   useEffect(() => {
@@ -645,17 +654,15 @@ export default function StudyArticleToday() {
             >
               不太满意
             </Button>
-            {user?.is_member && (
-              <Button
-                size="small"
-                icon={<ReloadOutlined />}
-                loading={regenerating}
-                onClick={handleRegenerate}
-                className="ml-auto rounded-lg"
-              >
-                换一篇
-              </Button>
-            )}
+            <Button
+              size="small"
+              icon={<ReloadOutlined />}
+              loading={regenerating}
+              onClick={handleRegenerate}
+              className="ml-auto rounded-lg"
+            >
+              换一篇
+            </Button>
           </div>
         </Card>
 

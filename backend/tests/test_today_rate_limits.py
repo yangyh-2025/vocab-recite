@@ -110,19 +110,60 @@ def test_prepare_cap_enforces_3_per_day(initialized_db):
 
 
 # ---------------------------------------------------------------------------
-# 2) regenerate deducts 100 points + bumps regenerated_count
+# 2) first 3 regenerates per day are free; beyond that deducts 100 points
 # ---------------------------------------------------------------------------
 
-def test_regenerate_deducts_100_points(initialized_db):
+def test_regenerate_free_first_3(initialized_db):
+    async def _check():
+        user_id = await _create_user(initialized_db, points=200)
+        plan_date = "2026-05-04"
+        await _insert_article(initialized_db, user_id, plan_date, regenerated_count=2)
+
+        # Prior_regen = 2 (< 3) → free, no points deducted.
+        prior_regen = 2
+        assert prior_regen < 3
+
+        # Just bump regenerated_count to mirror handler behaviour.
+        async with aiosqlite.connect(initialized_db) as db:
+            await db.execute(
+                "UPDATE daily_agent_articles SET regenerated_count = "
+                "COALESCE(regenerated_count, 0) + 1 WHERE user_id = ? AND plan_date = ?",
+                (user_id, plan_date),
+            )
+            await db.commit()
+
+        # Verify points unchanged.
+        async with aiosqlite.connect(initialized_db) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT points FROM users WHERE id = ?", (user_id,)
+            ) as cur:
+                u = await cur.fetchone()
+            assert int(u["points"]) == 200
+
+            async with db.execute(
+                "SELECT regenerated_count FROM daily_agent_articles "
+                "WHERE user_id = ? AND plan_date = ?",
+                (user_id, plan_date),
+            ) as cur:
+                a = await cur.fetchone()
+            assert int(a["regenerated_count"]) == 3
+
+    run_async(_check())
+
+
+def test_regenerate_deducts_100_after_3(initialized_db):
     async def _check():
         from services import points as points_service
 
         user_id = await _create_user(initialized_db, points=200)
         plan_date = "2026-05-04"
-        await _insert_article(initialized_db, user_id, plan_date, regenerated_count=0)
+        await _insert_article(initialized_db, user_id, plan_date, regenerated_count=3)
 
-        # Drive the deduction + bump the way the route does (without faking
-        # a Request / agent registry — those would need full app wiring).
+        # Prior_regen = 3 (≥ 3) → deduct 100 points.
+        prior_regen = 3
+        assert prior_regen >= 3
+
         ref_id = f"regen:{user_id}:{plan_date}"
         new_balance = await points_service.deduct_points(
             user_id=user_id,
@@ -156,7 +197,7 @@ def test_regenerate_deducts_100_points(initialized_db):
                 (user_id, plan_date),
             ) as cur:
                 a = await cur.fetchone()
-            assert int(a["regenerated_count"]) == 1
+            assert int(a["regenerated_count"]) == 4
 
             async with db.execute(
                 "SELECT points, source, ref_id FROM point_ledger "
@@ -173,15 +214,17 @@ def test_regenerate_deducts_100_points(initialized_db):
 
 
 # ---------------------------------------------------------------------------
-# 3) regenerate blocked when daily cap (>=1) already used
+# 3) regenerate blocked when insufficient points after 3 free uses
 # ---------------------------------------------------------------------------
 
-def test_regenerate_blocked_when_already_used_today(initialized_db):
+def test_regenerate_402_when_insufficient_points(initialized_db):
     async def _check():
-        # Mirror the handler's daily-cap check: if regenerated_count >= 1, 429.
-        user_id = await _create_user(initialized_db, points=500)
+        from services import points as points_service
+
+        # 3 free regenerates already used, only 50 points left.
+        user_id = await _create_user(initialized_db, points=50)
         plan_date = "2026-05-04"
-        await _insert_article(initialized_db, user_id, plan_date, regenerated_count=1)
+        await _insert_article(initialized_db, user_id, plan_date, regenerated_count=3)
 
         async with aiosqlite.connect(initialized_db) as db:
             async with db.execute(
@@ -191,12 +234,25 @@ def test_regenerate_blocked_when_already_used_today(initialized_db):
             ) as cur:
                 row = await cur.fetchone()
         prior_regen = int(row[0]) if row and row[0] else 0
-        # Replicate the handler's branch:
+        assert prior_regen >= 3
+
+        # Replicate the handler's points-deduction branch:
+        ref_id = f"regen:{user_id}:{plan_date}"
         with pytest.raises(HTTPException) as excinfo:
-            if prior_regen >= 1:
-                raise HTTPException(status_code=429, detail="今日只能换 1 次")
-        assert excinfo.value.status_code == 429
-        assert "1 次" in str(excinfo.value.detail)
+            try:
+                await points_service.deduct_points(
+                    user_id=user_id,
+                    points=100,
+                    source="agent",
+                    ref_id=ref_id,
+                )
+            except ValueError as exc:
+                msg = str(exc)
+                if "积分不足" in msg or "insufficient" in msg.lower():
+                    raise HTTPException(status_code=402, detail="积分不足 (需要 100)")
+                raise HTTPException(status_code=400, detail=msg)
+        assert excinfo.value.status_code == 402
+        assert "积分不足" in str(excinfo.value.detail)
 
     run_async(_check())
 
