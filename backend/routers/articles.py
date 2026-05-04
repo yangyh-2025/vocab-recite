@@ -12,6 +12,7 @@ from models import ArticleConfig
 from services.llm import (
     _compute_word_count,
     generate_article,
+    generate_title,
     process_tts_text,
     translate_article,
 )
@@ -65,13 +66,12 @@ async def generate_article_endpoint(
         logger.error(traceback.format_exc())
         raise HTTPException(status_code=500, detail=f"文章生成失败: {str(e)}")
 
-    lines = article_text.strip().split("\n")
-    title = "未命名文章"
-    if lines and lines[0].startswith("标题："):
-        title = lines[0].replace("标题：", "").strip()
-        content = "\n".join(lines[1:]).strip()
-    else:
-        content = article_text
+    content = article_text.strip()
+    try:
+        title = await generate_title(content, words)
+    except Exception as exc:
+        logger.warning("title generation failed: %s", exc)
+        title = "未命名文章"
 
     try:
         translation = await translate_article(content, words)

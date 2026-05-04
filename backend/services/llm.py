@@ -168,10 +168,9 @@ async def generate_article(words: list, genre: str, theme: str, level: str) -> s
 CRITICAL RULES:
 1. You MUST write the ENTIRE article in English ONLY.
 2. You are STRICTLY FORBIDDEN from using any Chinese characters or other non-English languages in the article.
-3. The title must also be in English.
-4. VOCABULARY CONSTRAINT (STRICT): {constraint}
-5. You MUST NOT use any word that exceeds the specified level syllabus. If a concept requires a higher-level word, find a simpler synonym or rephrase the sentence using allowed vocabulary.
-6. After writing, mentally scan each sentence and replace any word that might be above the target level with a simpler alternative."""
+3. VOCABULARY CONSTRAINT (STRICT): {constraint}
+4. You MUST NOT use any word that exceeds the specified level syllabus. If a concept requires a higher-level word, find a simpler synonym or rephrase the sentence using allowed vocabulary.
+5. After writing, mentally scan each sentence and replace any word that might be above the target level with a simpler alternative."""
     word_list = ", ".join(words)
     prompt = f"""Write an English article using the following words: {word_list}
 
@@ -190,13 +189,50 @@ CRITICAL QUALITY REQUIREMENTS:
 4. NATURAL INTEGRATION: Incorporate the target words naturally into the flow. If a target word cannot be naturally woven in without breaking coherence, you may omit it. Quality and fluency take priority over word coverage.
 5. NO PADDING: Do not add unnecessary introductions, conclusions, or transitional phrases just to inflate word count. Be concise.
 
-Format:
-- The article must have a title. Put the title on a separate line at the beginning, prefixed with "标题："
+FORMAT CONSTRAINTS (STRICT):
+- Output ONLY the plain English article body. Do NOT output a title.
+- Do NOT use any markdown formatting such as **bold**, *italic*, # headings, or bullet lists.
+- Do NOT wrap words in asterisks or other markers.
 - The ENTIRE output must be in English ONLY. Do NOT include any Chinese or other languages.
 - Do NOT include any self-check notes, lists of replaced words, or explanations at the end.
 
 Output the article content directly. No extra explanations."""
     return await chat_completion(system, prompt, temperature=0.7)
+
+
+async def generate_title(content: str, words: list[str]) -> str:
+    """Generate a concise English title based on the article body and target words."""
+    if not content or not content.strip():
+        return "Today's Reading"
+    word_list = ", ".join(words) if words else ""
+    system = (
+        "You are an expert copywriter who writes short, engaging English titles. "
+        "Respond with ONLY the title text — no quotes, no markdown, no explanation."
+    )
+    prompt = f"""Read the following English article and write a concise, engaging title for it.
+
+Target vocabulary words: {word_list}
+
+Article:
+{content.strip()}
+
+Requirements:
+- The title must be in English.
+- Keep it under 60 characters.
+- Make it catchy and relevant to the article's content.
+- Output ONLY the title text. No quotes, no markdown, no extra explanation."""
+    try:
+        title = (await chat_completion(system, prompt, temperature=0.5)).strip()
+        # Sanitize: strip common markdown/quotes LLM might still add.
+        for prefix in ('"', "'", "Title:", "title:", "标题："):
+            if title.startswith(prefix):
+                title = title[len(prefix):].strip()
+        for suffix in ('"', "'"):
+            if title.endswith(suffix):
+                title = title[:-len(suffix)].strip()
+        return title or "Today's Reading"
+    except Exception:
+        return "Today's Reading"
 
 
 async def translate_article(article: str, words: list) -> str:

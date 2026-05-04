@@ -140,10 +140,11 @@ async def write(
 CRITICAL RULES:
 1. You MUST write the ENTIRE article in English ONLY.
 2. You are STRICTLY FORBIDDEN from using any Chinese characters or other non-English languages in the article body.
-3. The title must also be in English.
-4. VOCABULARY CONSTRAINT (STRICT): {constraint}
-5. You MUST NOT use any word that exceeds the specified level syllabus.
-6. Avoid topics in the user's blacklist."""
+3. VOCABULARY CONSTRAINT (STRICT): {constraint}
+4. You MUST NOT use any word that exceeds the specified level syllabus.
+5. Avoid topics in the user's blacklist.
+6. Do NOT output a title.
+7. Do NOT use markdown formatting such as **bold**, *italic*, or # headings."""
 
     prompt = f"""Write an English article that incorporates AT LEAST 80% of these target words: {word_list}
 
@@ -157,9 +158,11 @@ Requirements:
 - Sentence length should suit the {label} level (shorter for lower levels).
 - The article must read like one unified piece, not a stitched list of sentences.
 
-Format:
-- Put the title on a separate line at the beginning, prefixed with "标题："
-- The ENTIRE output must be in English ONLY (the "标题：" prefix is the only Chinese allowed).
+FORMAT CONSTRAINTS (STRICT):
+- Output ONLY the plain English article body. Do NOT output a title.
+- Do NOT use any markdown formatting such as **bold**, *italic*, # headings, or bullet lists.
+- Do NOT wrap words in asterisks or other markers.
+- The ENTIRE output must be in English ONLY. No Chinese.
 - Output the article content directly. No explanations."""
 
     try:
@@ -169,7 +172,7 @@ Format:
             raise RuntimeError(f"LLM_UNAVAILABLE: {exc}") from exc
         raise
 
-    title, content = _split_title_body(article_text)
+    content = (article_text or "").strip()
     translation = await _generate_translation(content, words)
 
     # Estimate which target words actually appear (case-insensitive).
@@ -177,7 +180,7 @@ Format:
     covered = [w for w in words if w and w.lower() in body_lower]
 
     draft = ArticleDraft(
-        title=title,
+        title="",
         content=content,
         translation=translation,
         words=covered,
@@ -212,8 +215,9 @@ The lint guard rejected it. Fix every issue while keeping the same theme and tar
 
 CRITICAL RULES:
 1. The ENTIRE output must be in English ONLY.
-2. The title goes on the first line prefixed with "标题：".
-3. No explanations, no Chinese in the body."""
+2. Do NOT output a title.
+3. Do NOT use markdown formatting such as **bold**, *italic*, or # headings.
+4. No explanations, no Chinese in the body."""
 
     prompt = f"""Original article:
 {draft.content}
@@ -224,8 +228,12 @@ Lint issues to fix:
 Target words to keep covered (≥80%): {target_words}
 Vocabulary level: {label}
 
-Rewrite the article addressing every lint issue above. Output the rewritten article directly,
-prefixed with the "标题：" title line."""
+Rewrite the article addressing every lint issue above.
+
+FORMAT CONSTRAINTS (STRICT):
+- Output ONLY the plain English article body. Do NOT output a title.
+- Do NOT use any markdown formatting such as **bold**, *italic*, # headings, or bullet lists.
+- Do NOT wrap words in asterisks or other markers."""
 
     try:
         new_text = await chat_completion(system, prompt, temperature=0.5)
@@ -234,7 +242,7 @@ prefixed with the "标题：" title line."""
             raise RuntimeError(f"LLM_UNAVAILABLE: {exc}") from exc
         raise
 
-    new_title, new_content = _split_title_body(new_text)
+    new_content = (new_text or "").strip()
     new_translation = await _generate_translation(new_content, draft.words)
 
     body_lower = new_content.lower()
@@ -242,7 +250,7 @@ prefixed with the "标题：" title line."""
     covered = [w for w in target_pool if w and w.lower() in body_lower]
 
     return ArticleDraft(
-        title=new_title or draft.title,
+        title="",
         content=new_content or draft.content,
         translation=new_translation or draft.translation,
         words=covered or draft.words,

@@ -230,6 +230,15 @@ async def run(registry: "AgentJobRegistry", job: AgentJob) -> None:
         job, profile, target_words, registry
     )
 
+    # Generate title separately after the body is ready.
+    if draft is not None and not draft.title:
+        try:
+            from services.llm import generate_title
+
+            draft.title = await generate_title(draft.content, draft.words)
+        except Exception:  # pragma: no cover
+            draft.title = "Today's Reading"
+
     if draft is None:
         # Author totally failed AND fallback failed too → degrade=3 article.
         job.degraded = max(job.degraded, 3)
