@@ -443,6 +443,37 @@ body {
   animation: fadeIn 0.3s ease-out;
 }
 
+/* 单词卡片滑入滑出动画 */
+@keyframes cardSlideOutLeft {
+  from {
+    transform: translateX(0);
+    opacity: 1;
+  }
+  to {
+    transform: translateX(-60px);
+    opacity: 0;
+  }
+}
+
+@keyframes cardSlideInRight {
+  from {
+    transform: translateX(60px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.card-slide-exit {
+  animation: cardSlideOutLeft 0.25s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.card-slide-enter {
+  animation: cardSlideInRight 0.35s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
 /* 列表项交错出现 */
 @keyframes slideUp {
   from {
@@ -732,6 +763,249 @@ body {
   background: var(--apple-card-bg) !important;
   border-color: var(--apple-blue) !important;
   box-shadow: 0 0 0 4px rgba(0, 122, 255, 0.12) !important;
+}
+
+/* ===== 落地页滚动动画 ===== */
+.reveal-on-scroll {
+  opacity: 0;
+  transform: translateY(20px);
+  transition: opacity 0.6s ease-out, transform 0.6s ease-out;
+}
+
+.reveal-on-scroll.revealed {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.reveal-on-scroll.revealed-delay-1 {
+  transition-delay: 0.1s;
+}
+
+.reveal-on-scroll.revealed-delay-2 {
+  transition-delay: 0.2s;
+}
+
+/* ===== 落地页高级动画 ===== */
+
+/* 有机 blob 形状浮动 */
+@keyframes blobFloat1 {
+  0%, 100% { transform: translate(0, 0) scale(1); border-radius: 60% 40% 30% 70% / 60% 30% 70% 40%; }
+  33% { transform: translate(30px, -50px) scale(1.1); border-radius: 30% 60% 70% 40% / 50% 60% 30% 60%; }
+  66% { transform: translate(-20px, 20px) scale(0.9); border-radius: 50% 60% 30% 60% / 30% 40% 70% 50%; }
+}
+
+@keyframes blobFloat2 {
+  0%, 100% { transform: translate(0, 0) scale(1); border-radius: 40% 60% 70% 30% / 40% 50% 60% 50%; }
+  33% { transform: translate(-40px, 30px) scale(1.15); border-radius: 60% 40% 30% 70% / 60% 30% 70% 40%; }
+  66% { transform: translate(20px, -40px) scale(0.85); border-radius: 30% 60% 70% 40% / 50% 60% 30% 60%; }
+}
+
+@keyframes blobFloat3 {
+  0%, 100% { transform: translate(0, 0) scale(1); border-radius: 50% 50% 40% 60% / 50% 40% 60% 50%; }
+  50% { transform: translate(50px, 40px) scale(1.1); border-radius: 40% 60% 50% 50% / 60% 50% 40% 60%; }
+}
+
+.blob-1 {
+  animation: blobFloat1 20s ease-in-out infinite;
+}
+
+.blob-2 {
+  animation: blobFloat2 25s ease-in-out infinite;
+}
+
+.blob-3 {
+  animation: blobFloat3 18s ease-in-out infinite;
+}
+
+/* 文字装饰飘动 */
+@keyframes textDrift {
+  0%, 100% { transform: translateY(0) rotate(-2deg); opacity: 0.03; }
+  50% { transform: translateY(-20px) rotate(2deg); opacity: 0.06; }
+}
+
+@keyframes textDriftReverse {
+  0%, 100% { transform: translateY(0) rotate(2deg); opacity: 0.02; }
+  50% { transform: translateY(20px) rotate(-2deg); opacity: 0.05; }
+}
+
+.text-drift {
+  animation: textDrift 15s ease-in-out infinite;
+}
+
+.text-drift-reverse {
+  animation: textDriftReverse 18s ease-in-out infinite;
+}
+
+/* 流程连接线流动 */
+@keyframes flowLine {
+  0% { stroke-dashoffset: 100; }
+  100% { stroke-dashoffset: 0; }
+}
+
+.flow-line {
+  stroke-dasharray: 8 4;
+  animation: flowLine 2s linear infinite;
+}
+
+/* 节点脉冲 */
+@keyframes nodePulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(0, 122, 255, 0.2); }
+  50% { box-shadow: 0 0 0 8px rgba(0, 122, 255, 0); }
+}
+
+.node-pulse {
+  animation: nodePulse 2s ease-in-out infinite;
+}
+
+/* 计数器动画 */
+@keyframes countUp {
+  from { opacity: 0; transform: translateY(20px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* 柔和上升 */
+@keyframes gentleFloat {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+
+.gentle-float {
+  animation: gentleFloat 5s ease-in-out infinite;
+}
+
+.gentle-float-delay-1 {
+  animation: gentleFloat 5s ease-in-out infinite;
+  animation-delay: 0.8s;
+}
+
+.gentle-float-delay-2 {
+  animation: gentleFloat 5s ease-in-out infinite;
+  animation-delay: 1.6s;
+}
+
+/* ===== Landing Page Agent 集群新样式 ===== */
+
+/* 渐变文字 */
+.gradient-text {
+  background: linear-gradient(135deg, #007AFF 0%, #5856D6 50%, #AF52DE 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* 发光边框脉冲 */
+@keyframes glowPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(0, 122, 255, 0.15); }
+  50% { box-shadow: 0 0 20px 4px rgba(0, 122, 255, 0.08); }
+}
+
+.glow-pulse {
+  animation: glowPulse 3s ease-in-out infinite;
+}
+
+/* Agent卡片交错出现 */
+@keyframes agentCardReveal {
+  from { opacity: 0; transform: translateY(24px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.agent-card-reveal {
+  opacity: 0;
+}
+
+.revealed.agent-card-reveal {
+  animation: agentCardReveal 0.5s ease-out forwards;
+}
+
+.revealed.agent-card-reveal-delay-1 { animation-delay: 0.08s; }
+.revealed.agent-card-reveal-delay-2 { animation-delay: 0.16s; }
+.revealed.agent-card-reveal-delay-3 { animation-delay: 0.24s; }
+.revealed.agent-card-reveal-delay-4 { animation-delay: 0.32s; }
+.revealed.agent-card-reveal-delay-5 { animation-delay: 0.40s; }
+.revealed.agent-card-reveal-delay-6 { animation-delay: 0.48s; }
+.revealed.agent-card-reveal-delay-7 { animation-delay: 0.56s; }
+.revealed.agent-card-reveal-delay-8 { animation-delay: 0.64s; }
+
+/* 流水线节点 */
+.pipeline-node {
+  position: relative;
+  padding: 10px 14px;
+  border-radius: var(--apple-radius);
+  background: var(--apple-card-bg);
+  border: 1px solid var(--apple-border);
+  transition: all 0.3s ease;
+}
+
+.pipeline-node.active {
+  border-color: var(--apple-green);
+  background: rgba(52, 199, 89, 0.06);
+}
+
+.pipeline-node::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -16px;
+  width: 1px;
+  height: 16px;
+  background: linear-gradient(to bottom, var(--apple-border), transparent);
+  transform: translateX(-50%);
+}
+
+.pipeline-node:last-child::after {
+  display: none;
+}
+
+/* 技术参数标签 */
+.tech-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: 'SF Mono', 'SFMono-Regular', 'Courier New', monospace;
+  background: rgba(0, 122, 255, 0.08);
+  color: var(--apple-blue);
+  letter-spacing: -0.2px;
+}
+
+/* Agent集群区域背景 */
+.agent-nebula-bg {
+  position: relative;
+  overflow: hidden;
+}
+
+.agent-nebula-bg::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 80% 50% at 20% 40%, rgba(0, 122, 255, 0.04) 0%, transparent 60%),
+    radial-gradient(ellipse 60% 40% at 80% 60%, rgba(88, 86, 214, 0.03) 0%, transparent 60%);
+  pointer-events: none;
+}
+
+/* 粒子画布容器 */
+.particle-container {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.particle-container canvas {
+  pointer-events: auto;
+}
+
+/* 音频演示标签 */
+.audio-demo-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--apple-text-tertiary);
 }
 
 /* 适配刘海屏 */

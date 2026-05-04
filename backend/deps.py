@@ -57,12 +57,24 @@ async def _load_user(user_id: int) -> Optional[dict]:
     return dict(row) if row else None
 
 
+USER_COOKIE_NAME = "user_token"
+
+
 async def get_current_user(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
 ) -> dict:
-    if not credentials or not credentials.credentials:
+    # Browser-native APIs (EventSource, <audio>, <img>) cannot attach a custom
+    # Authorization header, so we accept either the bearer header (used by
+    # axios) or the user_token cookie (set by login/register).
+    token: Optional[str] = None
+    if credentials and credentials.credentials:
+        token = credentials.credentials
+    if not token:
+        token = request.cookies.get(USER_COOKIE_NAME)
+    if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="未登录")
-    payload = decode_token(credentials.credentials, audience="user")
+    payload = decode_token(token, audience="user")
     if not payload:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="登录凭证无效")
     try:
@@ -83,12 +95,15 @@ async def get_current_user(
 
 
 async def get_optional_user(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
 ) -> Optional[dict]:
-    if not credentials or not credentials.credentials:
+    has_header = bool(credentials and credentials.credentials)
+    has_cookie = bool(request.cookies.get(USER_COOKIE_NAME))
+    if not has_header and not has_cookie:
         return None
     try:
-        return await get_current_user(credentials)
+        return await get_current_user(request, credentials)
     except HTTPException:
         return None
 
@@ -112,9 +127,9 @@ async def get_current_user_or_admin(
         return await get_current_admin(request, credentials)
     except HTTPException:
         pass
-    # Fall back to user bearer token.
-    if credentials and credentials.credentials:
-        return await get_current_user(credentials)
+    # Fall back to user (bearer header or user_token cookie).
+    if (credentials and credentials.credentials) or request.cookies.get(USER_COOKIE_NAME):
+        return await get_current_user(request, credentials)
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="未登录")
 
 

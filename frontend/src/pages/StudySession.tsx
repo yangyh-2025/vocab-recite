@@ -116,6 +116,11 @@ export default function StudySession() {
   const [totalToday, setTotalToday] = useState(0)
   const [doneToday, setDoneToday] = useState(0)
 
+  // Card slide animation state
+  const [slidePhase, setSlidePhase] = useState<'idle' | 'exit'>('idle')
+  const isTransitioning = slidePhase !== 'idle'
+  const hasAnimatedRef = useRef(false)
+
   const cardStartRef = useRef<number>(Date.now())
   const lookupCacheRef = useRef<Map<string, LookupResult>>(new Map())
   const lastCardIdRef = useRef<number | null>(null)
@@ -229,6 +234,18 @@ export default function StudySession() {
     [pickNextCard, presentCard],
   )
 
+  const animatedAdvance = useCallback(
+    (nextPool: StudyCard[], nextCounter: CounterMap) => {
+      hasAnimatedRef.current = true
+      setSlidePhase('exit')
+      setTimeout(() => {
+        advance(nextPool, nextCounter)
+        setSlidePhase('idle')
+      }, 250)
+    },
+    [advance],
+  )
+
   const loadQueue = useCallback(async () => {
     setLoading(true)
     try {
@@ -308,7 +325,7 @@ export default function StudySession() {
         const nextPool = pool.filter((c) => c.id !== cardId)
         setPool(nextPool)
         setDoneToday((d) => d + 1)
-        advance(nextPool, nextCounter)
+        animatedAdvance(nextPool, nextCounter)
       } else {
         setLastRating('know')
         handleFlipEvent(currentCard)
@@ -349,8 +366,8 @@ export default function StudySession() {
   )
 
   const handleNext = useCallback(() => {
-    advance(pool, counter)
-  }, [advance, counter, pool])
+    animatedAdvance(pool, counter)
+  }, [animatedAdvance, counter, pool])
 
   const handleMarkWrong = useCallback(() => {
     if (!currentCard) return
@@ -361,8 +378,8 @@ export default function StudySession() {
     saveCounter(userKey, nextCounter)
     message.info('已重置今日计数')
     // Keep card in pool, advance (it may be re-picked later if pool>1).
-    advance(pool, nextCounter)
-  }, [advance, counter, currentCard, pool, userKey])
+    animatedAdvance(pool, nextCounter)
+  }, [animatedAdvance, counter, currentCard, pool, userKey])
 
   const handleDelete = useCallback(async () => {
     if (!currentCard) return
@@ -381,11 +398,11 @@ export default function StudySession() {
       setCounter(nextCounter)
       saveCounter(userKey, nextCounter)
       setDoneToday((d) => d + 1)
-      advance(nextPool, nextCounter)
+      animatedAdvance(nextPool, nextCounter)
     } catch {
       message.error('操作失败')
     }
-  }, [advance, counter, currentCard, emitTodayEvent, pool, userKey])
+  }, [animatedAdvance, counter, currentCard, emitTodayEvent, pool, userKey])
 
   // -------------------------------------------------------------------------
   // Touch gestures
@@ -398,7 +415,7 @@ export default function StudySession() {
 
   const handleTouchEnd = useCallback(
     (e: React.TouchEvent) => {
-      if (!touchStartRef.current || !currentCard) return
+      if (!touchStartRef.current || !currentCard || isTransitioning) return
       const start = touchStartRef.current
       const t = e.changedTouches[0]
       const dx = t.clientX - start.x
@@ -430,7 +447,7 @@ export default function StudySession() {
 
       touchStartRef.current = null
     },
-    [currentCard, flipped, handleFlipEvent, handleNext],
+    [currentCard, flipped, handleFlipEvent, handleNext, isTransitioning],
   )
 
   const handleJumpPhrase = useCallback((phrase: string) => {
@@ -580,7 +597,7 @@ export default function StudySession() {
         <button
           type="button"
           onClick={() => void handleFuzzyOrUnknown(0)}
-          disabled={submitting}
+          disabled={submitting || isTransitioning}
           className="h-14 rounded-[14px] bg-[var(--apple-red)] text-[17px] font-semibold text-white transition-all hover:opacity-90 disabled:opacity-60"
         >
           不会
@@ -588,7 +605,7 @@ export default function StudySession() {
         <button
           type="button"
           onClick={() => void handleFuzzyOrUnknown(1)}
-          disabled={submitting}
+          disabled={submitting || isTransitioning}
           className="h-14 rounded-[14px] bg-[#FF9500] text-[17px] font-semibold text-white transition-all hover:opacity-90 disabled:opacity-60"
         >
           模糊
@@ -596,7 +613,7 @@ export default function StudySession() {
         <button
           type="button"
           onClick={() => void handleKnow()}
-          disabled={submitting}
+          disabled={submitting || isTransitioning}
           className="h-14 rounded-[14px] bg-[var(--apple-blue)] text-[17px] font-semibold text-white transition-all hover:opacity-90 disabled:opacity-60"
         >
           认识
@@ -667,7 +684,8 @@ export default function StudySession() {
           <button
             type="button"
             onClick={handleMarkWrong}
-            className="h-12 flex-[0_0_auto] rounded-[14px] bg-[rgba(255,59,48,0.1)] px-5 text-[15px] font-semibold text-[var(--apple-red)] transition-colors hover:bg-[rgba(255,59,48,0.18)]"
+            disabled={isTransitioning}
+            className="h-12 flex-[0_0_auto] rounded-[14px] bg-[rgba(255,59,48,0.1)] px-5 text-[15px] font-semibold text-[var(--apple-red)] transition-colors hover:bg-[rgba(255,59,48,0.18)] disabled:opacity-60"
           >
             记错了
           </button>
@@ -675,7 +693,8 @@ export default function StudySession() {
         <button
           type="button"
           onClick={handleNext}
-          className="h-12 flex-1 rounded-[14px] bg-[var(--apple-blue)] text-[17px] font-semibold text-white transition-all hover:opacity-90"
+          disabled={isTransitioning}
+          className="h-12 flex-1 rounded-[14px] bg-[var(--apple-blue)] text-[17px] font-semibold text-white transition-all hover:opacity-90 disabled:opacity-60"
         >
           下一个
         </button>
@@ -715,12 +734,18 @@ export default function StudySession() {
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
       >
-        <FlipCard
-          flipped={flipped}
-          front={front}
-          back={back}
-          className="block w-full h-[calc(100vh-180px)] min-h-[480px] max-h-[640px]"
-        />
+        <div
+          key={currentCard.id}
+          className={slidePhase === 'exit' ? 'card-slide-exit' : hasAnimatedRef.current ? 'card-slide-enter' : ''}
+        >
+          <FlipCard
+            flipped={flipped}
+            front={front}
+            back={back}
+            noTransition={isTransitioning}
+            className="block w-full h-[calc(100vh-180px)] min-h-[480px] max-h-[640px]"
+          />
+        </div>
       </div>
     </div>
   )

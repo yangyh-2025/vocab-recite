@@ -14,10 +14,11 @@ import secrets
 import time
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from database import get_db
 from deps import (
+    USER_COOKIE_NAME,
     USER_FIELDS,
     _load_user,
     get_client_ip,
@@ -117,6 +118,29 @@ def _issue_token(row: dict) -> str:
         audience="user",
         token_version=int(row.get("token_version") or 0),
     )
+
+
+# Cookie path mirrors the JWT lifetime (services.auth.ACCESS_TOKEN_EXPIRE_MINUTES,
+# default 7 days). HttpOnly so JS can't read it; SameSite=Lax so EventSource and
+# <audio>/<img> requests on the same origin still send it. The localStorage
+# token continues to power axios calls — both transports stay in sync.
+_USER_COOKIE_MAX_AGE = 60 * 60 * 24 * 7
+
+
+def _set_user_cookie(response: Response, request: Request, token: str) -> None:
+    response.set_cookie(
+        key=USER_COOKIE_NAME,
+        value=token,
+        max_age=_USER_COOKIE_MAX_AGE,
+        httponly=True,
+        samesite="lax",
+        secure=request.url.scheme == "https",
+        path="/",
+    )
+
+
+def _clear_user_cookie(response: Response) -> None:
+    response.delete_cookie(key=USER_COOKIE_NAME, path="/")
 
 
 async def _verify_captcha_or_400(session_id: str, code: str, ip: Optional[str]) -> None:
@@ -231,7 +255,7 @@ async def send_code(
 # ---------------------------------------------------------------------------
 
 @router.post("/register", response_model=TokenResponse)
-async def register(payload: RegisterRequest, request: Request) -> TokenResponse:
+async def register(payload: RegisterRequest, request: Request, response: Response) -> TokenResponse:
     ip = get_client_ip(request)
     email = payload.email.strip().lower()
     phone = normalize_phone(payload.phone)
@@ -357,6 +381,7 @@ async def register(payload: RegisterRequest, request: Request) -> TokenResponse:
 
     self_view = await _user_to_self(user_row)
     token = _issue_token(user_row)
+    _set_user_cookie(response, request, token)
     logger.info("register success user=%s ip=%s", user_id, ip)
     return TokenResponse(access_token=token, user=self_view)
 
@@ -366,7 +391,7 @@ async def register(payload: RegisterRequest, request: Request) -> TokenResponse:
 # ---------------------------------------------------------------------------
 
 @router.post("/login", response_model=TokenResponse)
-async def login(payload: LoginRequest, request: Request) -> TokenResponse:
+async def login(payload: LoginRequest, request: Request, response: Response) -> TokenResponse:
     ip = get_client_ip(request)
     identifier = payload.identifier.strip()
     if not identifier:
@@ -411,6 +436,7 @@ async def login(payload: LoginRequest, request: Request) -> TokenResponse:
 
     self_view = await _user_to_self(user_dict)
     token = _issue_token(user_dict)
+    _set_user_cookie(response, request, token)
     logger.info("login success user=%s ip=%s", user_dict["id"], ip)
     return TokenResponse(access_token=token, user=self_view)
 
@@ -420,13 +446,14 @@ async def login(payload: LoginRequest, request: Request) -> TokenResponse:
 # ---------------------------------------------------------------------------
 
 @router.post("/logout")
-async def logout(current: dict = Depends(get_current_user)):
+async def logout(response: Response, current: dict = Depends(get_current_user)):
     async with get_db() as db:
         await db.execute(
             "UPDATE users SET token_version = token_version + 1 WHERE id = ?",
             (current["id"],),
         )
         await db.commit()
+    _clear_user_cookie(response)
     return {"success": True}
 
 
@@ -447,6 +474,7 @@ async def me(current: dict = Depends(get_current_user)) -> UserSelf:
 async def change_password(
     payload: ChangePasswordRequest,
     request: Request,
+    response: Response,
     current: dict = Depends(get_current_user),
 ):
     ip = get_client_ip(request)
@@ -475,6 +503,7 @@ async def change_password(
         await db.commit()
 
     logger.info("change_password user=%s", current["id"])
+    _clear_user_cookie(response)
     return {"success": True}
 
 
@@ -486,6 +515,7 @@ async def change_password(
 async def recover_password(
     payload: RecoverPasswordRequest,
     request: Request,
+    response: Response,
     current: dict = Depends(get_current_user),
 ):
     ip = get_client_ip(request)
@@ -514,6 +544,7 @@ async def recover_password(
         await db.commit()
 
     logger.info("recover_password user=%s", current["id"])
+    _clear_user_cookie(response)
     return {"success": True}
 
 
@@ -556,6 +587,7 @@ async def reset_password(payload: ResetPasswordRequest):
 @router.post("/delete-account")
 async def delete_account(
     payload: DeleteAccountRequest,
+    response: Response,
     current: dict = Depends(get_current_user),
 ):
     user_id = int(current["id"])
@@ -588,4 +620,5 @@ async def delete_account(
         await db.commit()
 
     logger.info("delete_account user=%s", user_id)
+    _clear_user_cookie(response)
     return {"success": True}

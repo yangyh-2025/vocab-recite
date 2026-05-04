@@ -5,19 +5,22 @@ interface FlipCardProps {
   front: ReactNode
   back: ReactNode
   className?: string
+  noTransition?: boolean
 }
 
 const containerStyle: CSSProperties = {
   perspective: '1200px',
 }
 
-const innerBaseStyle: CSSProperties = {
-  position: 'relative',
-  width: '100%',
-  height: '100%',
-  transformStyle: 'preserve-3d',
-  WebkitTransformStyle: 'preserve-3d',
-  transition: 'transform 0.55s cubic-bezier(0.4, 0, 0.2, 1)',
+function innerBaseStyle(noTransition?: boolean): CSSProperties {
+  return {
+    position: 'relative',
+    width: '100%',
+    height: '100%',
+    transformStyle: 'preserve-3d',
+    WebkitTransformStyle: 'preserve-3d',
+    transition: noTransition ? 'none' : 'transform 0.55s cubic-bezier(0.4, 0, 0.2, 1)',
+  }
 }
 
 const faceBaseStyle: CSSProperties = {
@@ -29,9 +32,9 @@ const faceBaseStyle: CSSProperties = {
   borderRadius: 'inherit',
 }
 
-export default function FlipCard({ flipped, front, back, className }: FlipCardProps) {
+export default function FlipCard({ flipped, front, back, className, noTransition }: FlipCardProps) {
   const innerStyle: CSSProperties = {
-    ...innerBaseStyle,
+    ...innerBaseStyle(noTransition),
     transform: flipped ? 'rotateY(180deg)' : 'rotateY(0deg)',
   }
 

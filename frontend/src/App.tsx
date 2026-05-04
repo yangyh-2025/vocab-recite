@@ -53,6 +53,7 @@ import AdminAgent from './pages/admin/AdminAgent'
 import Codes from './pages/admin/Codes'
 import Users from './pages/admin/Users'
 import InviteFloatingWidget from './components/InviteFloatingWidget'
+import LandingPage from './pages/LandingPage'
 
 interface NavItem {
   key: string
@@ -281,10 +282,13 @@ function App() {
 
               <Route element={<MainLayout />}>
                 <Route path="/dictionary" element={<DictionaryPage />} />
+                <Route path="/terms" element={<LegalTerms />} />
+                <Route path="/privacy" element={<LegalPrivacy />} />
               </Route>
 
+              <Route path="/" element={<LandingPage />} />
+
               <Route element={<RequireAuth><MainLayout /></RequireAuth>}>
-                <Route path="/" element={<Navigate to="/study" replace />} />
                 <Route path="/study" element={<StudyPage />} />
                 <Route path="/study/session" element={<StudySession />} />
                 <Route path="/study/article/today" element={<StudyArticleToday />} />
@@ -299,8 +303,6 @@ function App() {
                 <Route path="/profile/security" element={<SecuritySettings />} />
                 <Route path="/profile/security/change-password" element={<ChangePassword />} />
                 <Route path="/profile/security/recover-password" element={<RecoverPassword />} />
-                <Route path="/profile/security/terms" element={<LegalTerms />} />
-                <Route path="/profile/security/privacy" element={<LegalPrivacy />} />
                 <Route path="/profile/security/delete-account" element={<DeleteAccount />} />
               </Route>
 

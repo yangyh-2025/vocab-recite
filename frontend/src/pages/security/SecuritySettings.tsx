@@ -21,8 +21,8 @@ interface RowDef {
 const ROWS: RowDef[] = [
   { key: 'change', label: '修改密码', icon: LockOutlined, path: '/profile/security/change-password' },
   { key: 'recover', label: '找回密码', icon: KeyOutlined, path: '/profile/security/recover-password' },
-  { key: 'terms', label: '用户协议', icon: FileTextOutlined, path: '/profile/security/terms' },
-  { key: 'privacy', label: '隐私政策', icon: SafetyOutlined, path: '/profile/security/privacy' },
+  { key: 'terms', label: '用户协议', icon: FileTextOutlined, path: '/terms' },
+  { key: 'privacy', label: '隐私政策', icon: SafetyOutlined, path: '/privacy' },
   { key: 'delete', label: '注销账户', icon: DeleteOutlined, path: '/profile/security/delete-account', danger: true },
 ]
 
