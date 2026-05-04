@@ -21,7 +21,7 @@ DB_PATH = os.path.join(BASE_DIR, "data", "vocab.db")
 AUDIO_DIR = os.path.join(BASE_DIR, "data", "audio")
 AVATAR_DIR = os.path.join(BASE_DIR, "data", "avatars")
 
-CURRENT_SCHEMA_VERSION = 10
+CURRENT_SCHEMA_VERSION = 12
 
 
 async def init_db() -> None:
@@ -87,6 +87,14 @@ async def init_db() -> None:
         if current_version < 10:
             await _migrate_v10_theme_preference(db)
             await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (10,))
+
+        if current_version < 11:
+            await _migrate_v11_agent(db)
+            await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (11,))
+
+        if current_version < 12:
+            await _migrate_v12_agent_v3(db)
+            await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (12,))
 
         await db.commit()
 
@@ -907,6 +915,287 @@ async def _migrate_v10_theme_preference(db: aiosqlite.Connection) -> None:
     await _ensure_column(
         db, "users", "theme_preference", "TEXT NOT NULL DEFAULT 'system'"
     )
+    await db.commit()
+
+
+async def _migrate_v11_agent(db: aiosqlite.Connection) -> None:
+    """Layer 11: Agent V3 ("文中背单词") schema additions.
+
+    Adds:
+      - 7 new tables backing the daily-plan agent pipeline:
+          agent_daily_runs, daily_agent_articles, agent_daily_words,
+          agent_daily_budget, agent_user_budget, agent_user_circuit,
+          user_study_events
+      - 3 columns on existing tables:
+          users.agent_topic_blacklist (TEXT)
+          users.agent_prefer_level    (TEXT)
+          user_daily_stats.agent_article_read (INTEGER NOT NULL DEFAULT 0)
+      - point_ledger.source CHECK extended to include 'agent' (rebuilt via
+        rename-and-copy idiom; SQLite cannot ALTER a CHECK in place).
+    """
+    # 1. agent_daily_runs — one row per (user, plan_date).
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS agent_daily_runs (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id         INTEGER NOT NULL REFERENCES users(id),
+            plan_date       TEXT    NOT NULL,
+            status          TEXT    NOT NULL DEFAULT 'queued',
+            priority        TEXT    NOT NULL DEFAULT 'cron',
+            words_ready_at  TIMESTAMP,
+            article_ready_at TIMESTAMP,
+            audio_ready_at  TIMESTAMP,
+            complete_at     TIMESTAMP,
+            article_id      INTEGER,
+            llm_model       TEXT,
+            llm_tokens      INTEGER NOT NULL DEFAULT 0,
+            tts_chars       INTEGER NOT NULL DEFAULT 0,
+            degraded        INTEGER NOT NULL DEFAULT 0,
+            degrade_reason  TEXT,
+            error           TEXT,
+            created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(user_id, plan_date)
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_agent_daily_runs_status "
+        "ON agent_daily_runs(status, plan_date)"
+    )
+
+    # 2. daily_agent_articles — agent-authored article body, separate from
+    # user_articles so /history stays clean.
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS daily_agent_articles (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id         INTEGER NOT NULL REFERENCES users(id),
+            plan_date       TEXT    NOT NULL,
+            title           TEXT    NOT NULL,
+            content         TEXT    NOT NULL,
+            translation     TEXT    NOT NULL,
+            words           TEXT    NOT NULL,
+            genre           TEXT    NOT NULL,
+            theme           TEXT    NOT NULL,
+            word_level      TEXT    NOT NULL,
+            tts_voice       TEXT,
+            audio_path      TEXT,
+            audio_pending   INTEGER NOT NULL DEFAULT 1,
+            thumb_up        INTEGER,
+            feedback_text   TEXT,
+            regenerated_count INTEGER NOT NULL DEFAULT 0,
+            created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(user_id, plan_date)
+        )
+        """
+    )
+
+    # 3. agent_daily_words — word queue for today.
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS agent_daily_words (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id         INTEGER NOT NULL REFERENCES users(id),
+            plan_date       TEXT    NOT NULL,
+            word            TEXT    NOT NULL,
+            source          TEXT    NOT NULL,
+            priority        REAL    NOT NULL DEFAULT 0.0,
+            picked_reason   TEXT,
+            completed_at    TIMESTAMP,
+            skipped_at      TIMESTAMP,
+            deleted_at      TIMESTAMP,
+            created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_agent_daily_words_user_date "
+        "ON agent_daily_words(user_id, plan_date)"
+    )
+
+    # 4. agent_daily_budget — platform-wide daily gauge.
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS agent_daily_budget (
+            stat_date    TEXT PRIMARY KEY,
+            llm_tokens   INTEGER NOT NULL DEFAULT 0,
+            tts_chars    INTEGER NOT NULL DEFAULT 0,
+            llm_limit    INTEGER NOT NULL DEFAULT 5000000,
+            tts_limit    INTEGER NOT NULL DEFAULT 2000000,
+            run_count    INTEGER NOT NULL DEFAULT 0,
+            fail_count   INTEGER NOT NULL DEFAULT 0,
+            updated_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+
+    # 5. agent_user_budget — per-user daily cap.
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS agent_user_budget (
+            user_id      INTEGER NOT NULL REFERENCES users(id),
+            stat_date    TEXT    NOT NULL,
+            llm_tokens   INTEGER NOT NULL DEFAULT 0,
+            tts_chars    INTEGER NOT NULL DEFAULT 0,
+            run_count    INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(user_id, stat_date)
+        )
+        """
+    )
+
+    # 6. agent_user_circuit — 7-day failure circuit breaker.
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS agent_user_circuit (
+            user_id          INTEGER PRIMARY KEY REFERENCES users(id),
+            fail_count       INTEGER NOT NULL DEFAULT 0,
+            last_fail_at     TIMESTAMP,
+            last_success_at  TIMESTAMP,
+            blocked_until    TIMESTAMP
+        )
+        """
+    )
+
+    # 7. user_study_events — behavior event log feeding EventAggregator,
+    # PersonalityProfiler, and ReviewPicker.
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_study_events (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id      INTEGER NOT NULL REFERENCES users(id),
+            plan_date    TEXT,
+            word         TEXT,
+            event_type   TEXT    NOT NULL,
+            response_ms  INTEGER,
+            payload      TEXT,
+            created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_study_events_user_date "
+        "ON user_study_events(user_id, plan_date)"
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_study_events_user_word "
+        "ON user_study_events(user_id, word)"
+    )
+
+    # 8. Column additions (idempotent).
+    await _ensure_column(db, "users", "agent_topic_blacklist", "TEXT")
+    await _ensure_column(db, "users", "agent_prefer_level", "TEXT")
+    await _ensure_column(
+        db,
+        "user_daily_stats",
+        "agent_article_read",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+
+    # 9. Extend point_ledger.source CHECK to include 'agent' via rename-and-copy.
+    async with db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='point_ledger'"
+    ) as cur:
+        exists = await cur.fetchone()
+    if exists:
+        async with db.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='point_ledger'"
+        ) as cur:
+            schema_row = await cur.fetchone()
+        schema_sql = (schema_row["sql"] or "") if schema_row else ""
+        if "'agent'" not in schema_sql:
+            await db.execute("ALTER TABLE point_ledger RENAME TO point_ledger_old_v10")
+            await db.execute(
+                """
+                CREATE TABLE point_ledger (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL REFERENCES users(id),
+                    points INTEGER NOT NULL,
+                    source TEXT NOT NULL CHECK(source IN ('task','checkin','redeem','admin','referral','easter_egg','card','agent')),
+                    ref_id TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            await db.execute(
+                "INSERT INTO point_ledger (id, user_id, points, source, ref_id, created_at) "
+                "SELECT id, user_id, points, source, ref_id, created_at FROM point_ledger_old_v10"
+            )
+            await db.execute("DROP TABLE point_ledger_old_v10")
+            await db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_point_ledger_user "
+                "ON point_ledger(user_id, created_at DESC)"
+            )
+
+    await db.commit()
+
+
+async def _migrate_v12_agent_v3(db: aiosqlite.Connection) -> None:
+    """Layer 12: Agent V3 gap-fix schema additions.
+
+    Adds:
+      - 4 columns on ``agent_daily_runs``:
+          cost_credits (INTEGER NOT NULL DEFAULT 0),
+          rationale (TEXT), generator_version (TEXT), user_tier (TEXT)
+      - 3 columns on ``users``:
+          agent_topic_whitelist (TEXT, JSON list),
+          agent_topic_temp_blacklist (TEXT, JSON dict {topic: ISO-expires-at}),
+          agent_pause_until (TEXT, ISO datetime)
+      - 2 new tables:
+          lookup_history (per-user phrase lookup roll-up, UNIQUE(user_id, phrase))
+          user_study_events_archive (cold storage mirror of user_study_events)
+    """
+    # 1. agent_daily_runs column additions (idempotent).
+    await _ensure_column(
+        db, "agent_daily_runs", "cost_credits", "INTEGER NOT NULL DEFAULT 0"
+    )
+    await _ensure_column(db, "agent_daily_runs", "rationale", "TEXT")
+    await _ensure_column(db, "agent_daily_runs", "generator_version", "TEXT")
+    await _ensure_column(db, "agent_daily_runs", "user_tier", "TEXT")
+
+    # 2. users column additions (idempotent).
+    await _ensure_column(db, "users", "agent_topic_whitelist", "TEXT")
+    await _ensure_column(db, "users", "agent_topic_temp_blacklist", "TEXT")
+    await _ensure_column(db, "users", "agent_pause_until", "TEXT")
+
+    # 3. lookup_history — per-user phrase lookup roll-up.
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS lookup_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            phrase TEXT NOT NULL,
+            lookup_count INTEGER NOT NULL DEFAULT 1,
+            first_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            last_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            source TEXT,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+            UNIQUE(user_id, phrase)
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_lookup_history_user_last "
+        "ON lookup_history(user_id, last_at DESC)"
+    )
+
+    # 4. user_study_events_archive — cold storage mirror of user_study_events.
+    # No foreign keys (cold storage); no indexes initially.
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_study_events_archive (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            plan_date TEXT NOT NULL,
+            word TEXT,
+            event_type TEXT NOT NULL,
+            response_ms INTEGER,
+            payload TEXT,
+            created_at TIMESTAMP NOT NULL,
+            archived_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+
     await db.commit()
 
 
